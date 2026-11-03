@@ -1,0 +1,165 @@
+/* Skill validation layout adapted from the supplied skill-validation-preview package. */
+#skill-validation-preview {
+  --sv-page: light-dark(#f6f7fa, #11151b);
+  --sv-surface: light-dark(#ffffff, #1a2029);
+  --sv-subtle: light-dark(#f8f9fc, #202834);
+  --sv-text: light-dark(#232d40, #edf1f8);
+  --sv-secondary: light-dark(#728098, #a0acc0);
+  --sv-border: light-dark(#e9edf3, #303a49);
+  --sv-accent: light-dark(#4560e8, #91a6ff);
+  --sv-accent-soft: light-dark(#f0f3ff, #252f4b);
+  --sv-success: light-dark(#158266, #73d7b8);
+  --sv-success-soft: light-dark(#eaf7f1, #203c34);
+  --sv-error: light-dark(#c75143, #ff9d90);
+  --sv-error-soft: light-dark(#fff4f1, #3d2b2a);
+  --sv-muted-circle: light-dark(#eff2f7, #2c3542);
+  --sv-radius: 12px;
+  color-scheme: light;
+  background: var(--sv-page);
+  color: var(--sv-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+html.dark #skill-validation-preview { color-scheme: dark; }
+#skill-validation-preview *, #skill-validation-preview *::before, #skill-validation-preview *::after { box-sizing: border-box; }
+#skill-validation-preview h1, #skill-validation-preview h2, #skill-validation-preview p { margin: 0; }
+#skill-validation-preview h1 { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.4; overflow-wrap: anywhere; }
+#skill-validation-preview h2 { font-size: 16px; font-weight: 600; }
+#skill-validation-preview strong { font-weight: 600; }
+#skill-validation-preview :where(.sv-main) button:not(.el-button) { font: inherit; color: inherit; cursor: var(--cursor-interaction, pointer); }
+#skill-validation-preview :where(.sv-main) button:focus-visible { outline: 2px solid var(--sv-accent); outline-offset: 3px; }
+#skill-validation-preview [hidden] { display: none !important; }
+#skill-validation-preview .sv-main .el-icon, #skill-validation-preview .sv-main svg { width: 16px; height: 16px; flex: 0 0 16px; }
+#skill-validation-preview .sv-main { padding: 16px 20px; }
+#skill-validation-preview .sv-page-heading { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 32px; margin-bottom: 12px; }
+#skill-validation-preview .sv-heading-line { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+#skill-validation-preview .sv-heading-line > .sv-tag { flex-shrink: 0; }
+#skill-validation-preview .sv-back-button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 10px; background: var(--sv-surface); border: 1px solid var(--sv-border); border-radius: 7px; font-size: 12px; white-space: nowrap; }
+#skill-validation-preview .sv-back-button:hover { background: var(--sv-subtle); }
+#skill-validation-preview .sv-dot-separator { margin: 0 6px; color: var(--sv-secondary); }
+#skill-validation-preview .sv-tag { font-size: 11px; line-height: 1.7; padding: 3px 9px; display: inline-flex; align-items: center; gap: 5px; border-radius: 5px; white-space: nowrap; font-weight: 500; }
+#skill-validation-preview .sv-neutral { color: var(--sv-secondary); background: var(--sv-muted-circle); }
+#skill-validation-preview .sv-active { color: var(--sv-accent); background: var(--sv-accent-soft); }
+#skill-validation-preview .sv-complete { color: var(--sv-success); background: var(--sv-success-soft); }
+#skill-validation-preview .sv-error { color: var(--sv-error); background: var(--sv-error-soft); }
+#skill-validation-preview .sv-progress-panel { background: var(--sv-surface); border: 1px solid var(--sv-border); border-radius: var(--sv-radius); padding: 14px 20px; }
+#skill-validation-preview .sv-step-buttons { display: grid; grid-template-columns: repeat(var(--sv-stage-count, 1), minmax(0, 1fr)); position: relative; }
+#skill-validation-preview .sv-step { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 4px; min-width: 0; }
+#skill-validation-preview .sv-step-circle { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; background: var(--sv-muted-circle); color: var(--sv-secondary); font-size: 12px; border: 5px solid var(--sv-surface); box-sizing: content-box; margin-top: -5px; }
+#skill-validation-preview .sv-step[data-status="complete"] .sv-step-circle { background: var(--sv-success-soft); color: var(--sv-success); }
+#skill-validation-preview .sv-step[data-status="active"] .sv-step-circle { background: var(--sv-accent); color: light-dark(#fff, #17244c); }
+#skill-validation-preview .sv-step[data-status="error"] .sv-step-circle { background: var(--sv-error-soft); color: var(--sv-error); }
+#skill-validation-preview .sv-step[aria-pressed="true"] .sv-step-circle { box-shadow: 0 0 0 2px var(--sv-accent-soft); }
+#skill-validation-preview .sv-step-name { font-size: 13px; font-weight: 500; text-align: center; }
+#skill-validation-preview .sv-step-meta { font-size: 11px; color: var(--sv-secondary); }
+#skill-validation-preview .sv-step[data-status="active"] .sv-step-meta { color: var(--sv-accent); }
+#skill-validation-preview .sv-section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 8px; }
+#skill-validation-preview .sv-section-title > span { font-size: 11px; color: var(--sv-secondary); }
+#skill-validation-preview .sv-detail-layout { display: grid; grid-template-columns: 215px minmax(0, 1fr); gap: 16px; align-items: stretch; }
+#skill-validation-preview .sv-node-list { display: flex; flex-direction: column; gap: 6px; background: var(--sv-surface); border: 1px solid var(--sv-border); border-radius: var(--sv-radius); padding: 10px; }
+#skill-validation-preview .sv-node { display: flex; align-items: center; gap: 12px; border: 1px solid transparent; background: transparent; border-radius: 8px; padding: 12px 10px; text-align: left; width: 100%; }
+#skill-validation-preview .sv-node:hover { background: var(--sv-subtle); }
+#skill-validation-preview .sv-node[aria-pressed="true"] { background: var(--sv-accent-soft); border-color: color-mix(in srgb, var(--sv-accent) 16%, transparent); }
+#skill-validation-preview .sv-node-icon { display: grid; place-items: center; height: 30px; width: 30px; border-radius: 9px; background: var(--sv-subtle); color: var(--sv-secondary); flex: 0 0 30px; }
+#skill-validation-preview .sv-node[aria-pressed="true"] .sv-node-icon { background: var(--sv-surface); color: var(--sv-accent); }
+#skill-validation-preview .sv-node[data-status="complete"] .sv-node-icon { color: var(--sv-success); }
+#skill-validation-preview .sv-node-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#skill-validation-preview .sv-node-title { font-size: 12px; font-weight: 500; }
+#skill-validation-preview .sv-node-title .sv-dot-separator { margin: 0 3px; }
+#skill-validation-preview .sv-node-meta { font-size: 11px; color: var(--sv-secondary); }
+#skill-validation-preview .sv-node > .sv-node-arrow { margin-left: auto; color: var(--sv-accent); visibility: hidden; }
+#skill-validation-preview .sv-node[aria-pressed="true"] > .sv-node-arrow { visibility: visible; }
+#skill-validation-preview .sv-detail-panel { background: var(--sv-surface); border: 1px solid var(--sv-border); border-radius: var(--sv-radius); min-width: 0; }
+#skill-validation-preview .sv-detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 21px 22px 0; }
+#skill-validation-preview .sv-eyebrow { color: var(--sv-secondary); font-size: 11px; letter-spacing: 1px; margin-bottom: 4px; }
+#skill-validation-preview .sv-detail-heading h2 { font-size: 20px; letter-spacing: -.4px; }
+#skill-validation-preview .sv-goal { color: var(--sv-secondary); font-size: 12px; padding: 8px 22px 18px; min-height: 64px; }
+#skill-validation-preview .sv-tabs { display: flex; gap: 23px; padding: 0 22px; border-bottom: 1px solid var(--sv-border); }
+#skill-validation-preview .sv-tabs button { padding: 9px 0 11px; background: transparent; border: 0; border-bottom: 2px solid transparent; font-size: 12px; color: var(--sv-secondary); white-space: nowrap; }
+#skill-validation-preview .sv-tabs button[aria-selected="true"] { color: var(--sv-accent); border-bottom-color: var(--sv-accent); font-weight: 500; }
+#skill-validation-preview .sv-tabs button > span { display: inline-block; min-width: 18px; margin-left: 4px; font-size: 11px; background: var(--sv-accent-soft); border-radius: 4px; }
+#skill-validation-preview .sv-tab-content { padding: 15px 22px 18px; min-height: 231px; }
+#skill-validation-preview .sv-check-summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--sv-secondary); font-size: 11px; margin-bottom: 6px; }
+#skill-validation-preview .sv-check-row { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--sv-border); }
+#skill-validation-preview .sv-check-row:last-child { border: 0; }
+#skill-validation-preview .sv-check-icon { color: var(--sv-secondary); display: flex; padding-top: 2px; }
+#skill-validation-preview .sv-check-row[data-check-state="complete"] .sv-check-icon { color: var(--sv-success); }
+#skill-validation-preview .sv-check-row[data-check-state="error"] .sv-check-icon { color: var(--sv-error); }
+#skill-validation-preview .sv-check-copy { flex: 1; min-width: 0; }
+#skill-validation-preview .sv-check-copy strong { font-size: 12px; }
+#skill-validation-preview .sv-check-copy p { font-size: 11px; color: var(--sv-secondary); margin-top: 2px; }
+#skill-validation-preview .sv-check-value { font-size: 11px; color: var(--sv-secondary); white-space: nowrap; }
+#skill-validation-preview .sv-issue { background: var(--sv-error-soft); border-radius: 7px; margin-top: 12px; padding: 11px 12px; }
+#skill-validation-preview .sv-issue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#skill-validation-preview .sv-issue-heading strong { font-size: 11px; color: var(--sv-error); font-weight: 500; }
+#skill-validation-preview .sv-issue button { display: inline-flex; align-items: center; gap: 3px; border: 0; padding: 0; background: transparent; color: var(--sv-error); font-size: 11px; }
+#skill-validation-preview .sv-issue-evidence { margin-top: 9px; padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--sv-error) 15%, transparent); }
+#skill-validation-preview .sv-issue-evidence p { font-size: 11px; margin-top: 5px; overflow-wrap: anywhere; }
+#skill-validation-preview .sv-issue-evidence span { color: var(--sv-secondary); }
+#skill-validation-preview .sv-detail-footer { border-top: 1px solid var(--sv-border); padding: 13px 22px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+#skill-validation-preview .sv-detail-footer > div { display: flex; align-items: flex-start; gap: 7px; color: var(--sv-secondary); font-size: 11px; flex: 1; min-width: 170px; }
+#skill-validation-preview .sv-log-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--sv-border); font-size: 12px; }
+#skill-validation-preview .sv-log-row:last-child { border: 0; }
+#skill-validation-preview .sv-log-row time { color: var(--sv-secondary); font-variant-numeric: tabular-nums; }
+#skill-validation-preview .sv-log-row p { margin-top: 3px; color: var(--sv-secondary); }
+#skill-validation-preview .sv-log-row[data-tone="error"] strong { color: var(--sv-error); }
+#skill-validation-preview .sv-artifact { display: flex; align-items: flex-start; gap: 11px; padding: 12px 0; border-bottom: 1px solid var(--sv-border); }
+#skill-validation-preview .sv-artifact:last-of-type { border: 0; }
+#skill-validation-preview .sv-artifact-icon { display: grid; place-items: center; width: 30px; height: 34px; background: var(--sv-subtle); color: var(--sv-accent); border-radius: 6px; flex: 0 0 30px; }
+#skill-validation-preview .sv-artifact-copy { min-width: 0; flex: 1; }
+#skill-validation-preview .sv-artifact-copy strong { font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+#skill-validation-preview .sv-artifact-copy p { font-size: 11px; color: var(--sv-secondary); margin-top: 2px; }
+#skill-validation-preview .sv-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 165px; text-align: center; color: var(--sv-secondary); font-size: 12px; }
+#skill-validation-preview .sv-empty .el-icon, #skill-validation-preview .sv-empty svg { width: 25px; height: 25px; }
+#skill-validation-preview .sv-empty p { max-width: 300px; font-size: 11px; }
+#skill-validation-preview .sv-accessible { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+#skill-validation-preview .sv-run-actions { display: flex; align-items: center; flex-shrink: 0; }
+#skill-validation-preview .sv-configuration { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px; font-size: 12px; overflow-wrap: anywhere; }
+#skill-validation-preview .sv-configuration > span { min-width: 0; }
+#skill-validation-preview .sv-config-label { color: var(--sv-secondary); margin-right: 8px; }
+#skill-validation-preview .sv-error-banner { margin-bottom: 12px; }
+#skill-validation-preview .sv-check-values { margin: 8px 0 0; font-size: 12px; }
+#skill-validation-preview .sv-check-values > div { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; margin-top: 6px; }
+#skill-validation-preview .sv-check-values dt { color: var(--sv-secondary); }
+#skill-validation-preview .sv-check-values dd { margin: 0; min-width: 0; }
+#skill-validation-preview pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+#skill-validation-preview .sv-result-summary { display: flex; flex-wrap: wrap; gap: 16px 24px; padding: 12px 0; border-bottom: 1px solid var(--sv-border); margin-bottom: 8px; color: var(--sv-secondary); font-size: 12px; }
+#skill-validation-preview .sv-result-summary strong { margin-left: 8px; color: var(--sv-text); }
+@media (max-width: 800px) {
+  #skill-validation-preview .sv-detail-layout { grid-template-columns: 185px minmax(0, 1fr); gap: 12px; }
+  #skill-validation-preview .sv-node { padding: 12px 6px; gap: 8px; }
+  #skill-validation-preview .sv-node-arrow { display: none; }
+  #skill-validation-preview .sv-tabs { gap: 16px; }
+  #skill-validation-preview .sv-heading-line { gap: 8px; }
+}
+@media (max-width: 640px) {
+  #skill-validation-preview .sv-main { padding: 12px; }
+  #skill-validation-preview .sv-page-heading { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  #skill-validation-preview .sv-heading-line { flex-basis: calc(100% - 120px); }
+  #skill-validation-preview .sv-run-actions { margin-left: auto; }
+  #skill-validation-preview h1 { font-size: 18px; }
+  #skill-validation-preview .sv-progress-panel { padding: 12px 10px; }
+  #skill-validation-preview .sv-section-title > span { display: none; }
+  #skill-validation-preview .sv-detail-layout { grid-template-columns: minmax(0, 1fr); }
+  #skill-validation-preview .sv-node-list { display: none; }
+  #skill-validation-preview .sv-step-circle { width: 28px; height: 28px; }
+  #skill-validation-preview .sv-step-name { font-size: 11px; max-width: 50px; }
+  #skill-validation-preview .sv-step-meta { font-size: 10px; line-height: 1.3; }
+  #skill-validation-preview .sv-detail-heading, #skill-validation-preview .sv-detail-footer { padding-left: 16px; padding-right: 16px; }
+  #skill-validation-preview .sv-goal { padding-left: 16px; padding-right: 16px; }
+  #skill-validation-preview .sv-tabs { padding: 0 16px; gap: 18px; }
+  #skill-validation-preview .sv-tab-content { padding-left: 16px; padding-right: 16px; }
+  #skill-validation-preview .sv-log-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+@media (pointer: coarse) {
+  #skill-validation-preview .sv-back-button, #skill-validation-preview .sv-issue button, #skill-validation-preview .sv-tabs button { min-height: 44px; }
+  #skill-validation-preview .sv-step { min-height: 70px; }
+}

@@ -32,13 +32,13 @@ service.interceptors.response.use(
     
     // 如果响应中有error字段，说明是错误响应
     if (res.error) {
-      ElMessage.error(res.error || '请求失败')
+      if (!response.config.silentError) ElMessage.error(res.error || '请求失败')
       return Promise.reject(new Error(res.error || '请求失败'))
     }
     
     // 如果响应有code字段且不为0，说明是错误
     if (res.code !== undefined && res.code !== 0) {
-      ElMessage.error(res.message || '请求失败')
+      if (!response.config.silentError) ElMessage.error(res.message || '请求失败')
       return Promise.reject(new Error(res.message || '请求失败'))
     }
     
@@ -46,9 +46,10 @@ service.interceptors.response.use(
     return res
   },
   error => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const res = error.response?.data
     const message = res?.message || res?.error || error.message || '网络错误'
-    ElMessage.error(message)
+    if (!error.config?.silentError) ElMessage.error(message)
     return Promise.reject(error)
   }
 )

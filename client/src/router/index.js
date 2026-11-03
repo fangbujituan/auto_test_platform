@@ -89,6 +89,24 @@ const routes = [
     component: AutomationManagement,
     meta: { requiresAuth: true }
   },
+  ...[
+    { type: 'skill', name: 'SkillEvaluation', title: 'Skill 测评' },
+    { type: 'agent', name: 'AgentEvaluation', title: 'Agent 测评' },
+    { type: 'cli', name: 'CliEvaluation', title: 'CLI 测评' }
+  ].flatMap(({ type, name, title }) => [
+    {
+      path: `/evaluations/${type}`,
+      name,
+      component: () => import('../views/SkillEvaluationList.vue'),
+      meta: { requiresAuth: true, title, evaluationType: type }
+    },
+    {
+      path: `/evaluations/${type}/:evaluationId`,
+      name: `${name}Detail`,
+      component: () => import('../views/SkillEvaluation.vue'),
+      meta: { requiresAuth: true, title: '测评详情', evaluationType: type }
+    }
+  ]),
   {
     path: '/toolbox',
     name: 'Toolbox',
@@ -129,7 +147,7 @@ router.afterEach((to) => {
   if (to.params.projectId && to.query.projectName) {
     document.title = `${to.query.projectName}`
   } else {
-    document.title = defaultTitle
+    document.title = to.meta.title ? `${to.meta.title} - ${defaultTitle}` : defaultTitle
   }
 })
 

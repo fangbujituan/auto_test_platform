@@ -104,7 +104,7 @@ def _register_json_charset(app):
         return response
 
 
-def create_app(config_name=None):
+def create_app(config_name=None, *, start_background_services=True):
     """创建并配置Flask应用。"""
     if config_name is None:
         # 用 `or` 兜底：当 FLASK_ENV 没设置（None）或设置成空串时，
@@ -177,6 +177,7 @@ def create_app(config_name=None):
     from app.routes.execution_history import execution_history_blp
     from app.routes.agent_workflow import agent_workflow_blp
     from app.routes.quality_dashboard import quality_dashboard_blp
+    from app.routes.evaluation import evaluation_blp
 
     api.register_blueprint(auth_blp)
     api.register_blueprint(project_blp)
@@ -211,14 +212,19 @@ def create_app(config_name=None):
     api.register_blueprint(execution_history_blp)
     api.register_blueprint(agent_workflow_blp)
     api.register_blueprint(quality_dashboard_blp)
+    api.register_blueprint(evaluation_blp)
 
     # 创建数据表
     with app.app_context():
         db.create_all()
 
-    # 初始化 Cron 调度服务
-    from app.services.scheduler_service import SchedulerService
-    scheduler = SchedulerService()
-    scheduler.init_app(app)
+    if start_background_services:
+        # 独立测评 worker 不应重复启动现有业务的 Cron 调度器。
+        from app.services.scheduler_service import SchedulerService
+        scheduler = SchedulerService()
+        scheduler.init_app(app)
+
+        from app.services.evaluation_worker import init_evaluation_worker
+        init_evaluation_worker(app)
 
     return app

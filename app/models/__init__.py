@@ -23,6 +23,7 @@ from app.models.automation import (
     AutomationTask, AutomationTaskCase, TaskExecution, TaskExecutionDetail,
     generate_task_no,
 )
+from app.models.evaluation import Evaluation
 
 __all__ = [
     "TestCase", "TestResult", "Project", "User", "Role", "Permission",
@@ -31,5 +32,5 @@ __all__ = [
     "Tag", "requirement_tags", "OperationLog", "AIProviderConfig",
     "AIPromptTemplate", "EnvironmentVariable", "Environment", "PrefixUrl",
     "GlobalVariable", "GlobalParam", "AutomationTask", "AutomationTaskCase",
-    "TaskExecution", "TaskExecutionDetail", "generate_task_no",
+    "TaskExecution", "TaskExecutionDetail", "generate_task_no", "Evaluation",
 ]

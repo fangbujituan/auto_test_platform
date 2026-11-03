@@ -1,6 +1,6 @@
 <template>
   <div class="main-layout">
-    <app-header />
+    <app-header :show-project-switcher="showProjectSwitcher" />
     <div class="main-content">
       <slot />
     </div>
@@ -18,6 +18,7 @@
 
 <script setup>
 import AppHeader from './AppHeader.vue'
+defineProps({ showProjectSwitcher: { type: Boolean, default: true } })
 </script>
 
 <style scoped>

@@ -1,0 +1,10 @@
+id: skill-activation
+title: Skill 加载与能力说明
+input:
+  prompt: |
+    请实际读取本次安装的 Skill 的 SKILL.md，依据其中内容说明 Skill 的名称、用途、
+    适用条件与一个可执行的使用示例。不需要执行会修改外部系统的操作。
+    在回答中明确列出你读取的 SKILL.md 路径。
+expect:
+  must_contain:
+    - SKILL.md

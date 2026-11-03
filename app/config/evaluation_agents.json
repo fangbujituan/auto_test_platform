@@ -1,0 +1,6 @@
+[
+  {"id":"codex","name":"Codex","enabled":true,"engine":{"name":"codex","model":{},"kwargs":{"bypass_sandbox":false}},"requiredCommands":["codex"],"environment":{"type":"none"},"singleTurnOnly":true},
+  {"id":"doubao","name":"豆包","enabled":false,"unavailableReason":"请配置豆包的执行适配器"},
+  {"id":"trae","name":"Trae","enabled":false,"unavailableReason":"请配置 Trae 的执行适配器"},
+  {"id":"kiro","name":"Kiro","enabled":false,"unavailableReason":"请配置 Kiro 的执行适配器"}
+]

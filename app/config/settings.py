@@ -6,6 +6,7 @@
 创建时间: 2026-01-13
 """
 import os
+from pathlib import Path
 
 
 class Config:
@@ -29,6 +30,15 @@ class Config:
         f"@{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}?charset=utf8mb4"
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    # Project-independent evaluations. Suite files contain trusted runner config.
+    EVALUATION_SUITES_FILE = os.getenv("EVALUATION_SUITES_FILE") or str(Path(__file__).with_name("evaluation_suites.json"))
+    EVALUATION_RESULTS_DIR = os.getenv("EVALUATION_RESULTS_DIR") or str(Path(__file__).resolve().parents[2] / "evaluation-results")
+    EVALUATION_SKILL_UP_BIN = os.getenv("EVALUATION_SKILL_UP_BIN") or str(Path(__file__).resolve().parents[2] / ".tools/skill-up")
+    EVALUATION_WORKER_ENABLED = os.getenv("EVALUATION_WORKER_ENABLED", "true").lower() in {"1", "true", "yes"}
+    EVALUATION_AGENTS_FILE = os.getenv("EVALUATION_AGENTS_FILE") or str(Path(__file__).with_name("evaluation_agents.json"))
+    EVALUATION_LOCAL_SKILL_ROOTS = os.getenv("EVALUATION_LOCAL_SKILL_ROOTS", os.pathsep.join([str(Path(__file__).resolve().parents[2]), str(Path.home() / ".codex/skills"), str(Path.home() / ".agents/skills")])).split(os.pathsep)
+    EVALUATION_GIT_HOSTS = os.getenv("EVALUATION_GIT_HOSTS", "github.com,gitlab.com,gitee.com").split(",")
 
 
 class DevelopmentConfig(Config):

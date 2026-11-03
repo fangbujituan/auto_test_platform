@@ -8,7 +8,7 @@
 
       <!-- 项目切换下拉框 -->
       <el-select
-        v-if="projects.length > 0"
+        v-if="showProjectSwitcher && projects.length > 0"
         :model-value="currentProjectId"
         placeholder="切换项目"
         class="project-select"
@@ -33,16 +33,47 @@
     </div>
     
     <div class="header-right">
+      <nav class="header-nav" aria-label="主导航">
+        <el-button text @click="goToProjects">
+          <el-icon><FolderOpened /></el-icon>
+          项目列表
+        </el-button>
 
-      <el-button text @click="goToProjects">
-        <el-icon><FolderOpened /></el-icon>
-        项目列表
-      </el-button>
+        <el-button
+          text
+          :type="route.meta.evaluationType === 'agent' ? 'primary' : 'default'"
+          :aria-current="route.meta.evaluationType === 'agent' ? 'page' : undefined"
+          @click="router.push({ name: 'AgentEvaluation' })"
+        >
+          <el-icon><Cpu /></el-icon>
+          agent测评
+        </el-button>
 
-      <el-button text @click="goToToolbox">
-        <el-icon><Tools /></el-icon>
-        工具箱
-      </el-button>
+        <el-button
+          text
+          :type="route.meta.evaluationType === 'skill' ? 'primary' : 'default'"
+          :aria-current="route.meta.evaluationType === 'skill' ? 'page' : undefined"
+          @click="router.push({ name: 'SkillEvaluation' })"
+        >
+          <el-icon><MagicStick /></el-icon>
+          skill测评
+        </el-button>
+
+        <el-button
+          text
+          :type="route.meta.evaluationType === 'cli' ? 'primary' : 'default'"
+          :aria-current="route.meta.evaluationType === 'cli' ? 'page' : undefined"
+          @click="router.push({ name: 'CliEvaluation' })"
+        >
+          <el-icon><Monitor /></el-icon>
+          cli测评
+        </el-button>
+
+        <el-button text @click="goToToolbox">
+          <el-icon><Tools /></el-icon>
+          工具箱
+        </el-button>
+      </nav>
 
       <el-dropdown @command="handleCommand" trigger="click">
         <div class="user-info">
@@ -68,7 +99,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -78,6 +109,9 @@ import {
   Setting,
   SwitchButton,
   ArrowDown,
+  Cpu,
+  MagicStick,
+  Monitor,
   Tools
 } from '@element-plus/icons-vue'
 import { logout } from '../api/auth'
@@ -85,6 +119,7 @@ import { getProjects } from '../api/project'
 
 const router = useRouter()
 const route = useRoute()
+const props = defineProps({ showProjectSwitcher: { type: Boolean, default: true } })
 const username = ref('')
 const projects = ref([])
 
@@ -130,8 +165,11 @@ function handleProjectChange(projectId) {
 
 onMounted(() => {
   username.value = localStorage.getItem('username') || '用户'
-  loadProjects()
 })
+
+watch(() => props.showProjectSwitcher, (visible) => {
+  if (visible) loadProjects()
+}, { immediate: true })
 
 // 跳转到仪表盘
 const goToDashboard = () => {
@@ -189,11 +227,13 @@ const handleLogout = async () => {
 <style scoped>
 .app-header {
   height: 48px;
+  flex-shrink: 0;
   background: var(--el-bg-color);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 16px;
   padding: 0 20px;
   position: sticky;
   top: 0;
@@ -248,7 +288,19 @@ const handleLogout = async () => {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.header-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.header-nav :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .user-info {
@@ -271,7 +323,39 @@ const handleLogout = async () => {
   font-weight: 500;
 }
 
+@media (max-width: 1100px) {
+  .app-header {
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding: 6px 16px;
+  }
+
+  .header-right {
+    margin-left: auto;
+  }
+}
+
 @media (max-width: 768px) {
+  .header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .header-nav {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .header-right > :deep(.el-dropdown) {
+    flex-shrink: 0;
+  }
+
+  .header-nav :deep(.el-button) {
+    padding: 8px;
+  }
+
   .logo-text {
     display: none;
   }

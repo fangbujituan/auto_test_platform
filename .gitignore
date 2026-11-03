@@ -108,3 +108,5 @@ token-stats.db
 *.temp
 cache/
 .tmp/
+.tools/
+evaluation-results/
