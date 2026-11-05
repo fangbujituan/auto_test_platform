@@ -1,9 +1,20 @@
 import request from './request'
 
+/** 统一筛选下的真实指标快照；错误由看板自身呈现。 */
+export function getDashboardOverview(params = {}, signal) {
+  return request({
+    url: '/dashboard/overview',
+    method: 'get',
+    params,
+    signal,
+    silentError: true,
+  })
+}
+
 export function getDashboardStats() {
   return request({
     url: '/dashboard/stats',
-    method: 'get'
+    method: 'get',
   })
 }
 

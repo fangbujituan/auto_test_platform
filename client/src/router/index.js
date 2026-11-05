@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Login from '../views/Login.vue'
-import Dashboard from '../views/Dashboard.vue'
 import ProjectList from '../views/ProjectList.vue'
 import ProjectMembers from '../views/ProjectMembers.vue'
 import SystemInit from '../views/SystemInit.vue'
@@ -31,8 +30,8 @@ const routes = [
   {
     path: '/dashboard',
     name: 'Dashboard',
-    component: Dashboard,
-    meta: { requiresAuth: true }
+    component: () => import('../views/Dashboard.vue'),
+    meta: { requiresAuth: true, title: '质量指标看板' }
   },
 
   {
