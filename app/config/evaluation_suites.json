@@ -1,0 +1,26 @@
+[
+  {
+    "id": "python-cli-version",
+    "name": "Python CLI 基础验收",
+    "type": "cli",
+    "objectValue": "python3 --version",
+    "description": "运行本机 Python 命令，检查退出码和版本输出。",
+    "engine": "command",
+    "command": ["python3", "--version"],
+    "timeoutSeconds": 10,
+    "assertions": [
+      {"name": "命令执行成功", "type": "exit_code", "expected": 0},
+      {"name": "返回 Python 3 版本", "type": "stdout_contains", "expected": "Python 3."}
+    ]
+  },
+  {
+    "id": "skill-activation",
+    "name": "Skill 调用冒烟",
+    "type": "skill",
+    "objectValue": "用户选择的 Skill",
+    "description": "检查 Agent 能否加载 Skill 并返回能力说明；业务正确性需配置专门的用例和断言。",
+    "engine": "skill-up",
+    "evalPath": "../../examples/evaluations/skill-smoke/evals/eval.yaml",
+    "timeoutSeconds": 600
+  }
+]

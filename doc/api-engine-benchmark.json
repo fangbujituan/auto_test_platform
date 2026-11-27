@@ -1,0 +1,108 @@
+{
+  "baseline_ref": "8ce22aa",
+  "python": "3.13.14",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "scope": "offline fake transport, sequential three-step runs",
+  "results": [
+    {
+      "version": "baseline",
+      "reporter": false,
+      "samples": 10,
+      "steps_per_run": 3,
+      "p50_ms": 1.131,
+      "p95_ms": 1.248,
+      "logical_steps_per_second": 2614.559,
+      "parent_tracemalloc_peak_mib": 0.029,
+      "parent_peak_rss_mib": 70.062,
+      "child_peak_rss_mib": 0.0,
+      "mean_result_json_bytes": 2526,
+      "raw_seconds": [
+        0.0011512500350363553,
+        0.0011207499774172902,
+        0.0011711670085787773,
+        0.001118041982408613,
+        0.0012484590406529605,
+        0.0011507910094223917,
+        0.0011203340254724026,
+        0.0011304999934509397,
+        0.0011312499991618097,
+        0.0011316660093143582
+      ]
+    },
+    {
+      "version": "baseline",
+      "reporter": true,
+      "samples": 10,
+      "steps_per_run": 3,
+      "p50_ms": 1.657,
+      "p95_ms": 2.015,
+      "logical_steps_per_second": 1781.345,
+      "parent_tracemalloc_peak_mib": 0.029,
+      "parent_peak_rss_mib": 69.594,
+      "child_peak_rss_mib": 0.0,
+      "mean_result_json_bytes": 2526,
+      "raw_seconds": [
+        0.002015042002312839,
+        0.0019569169962778687,
+        0.001741749991197139,
+        0.0017220000154338777,
+        0.001635666994843632,
+        0.001554290996864438,
+        0.0015332920011132956,
+        0.0016775830299593508,
+        0.001526665990240872,
+        0.0014779999619349837
+      ]
+    },
+    {
+      "version": "current",
+      "reporter": false,
+      "samples": 10,
+      "steps_per_run": 3,
+      "p50_ms": 2668.648,
+      "p95_ms": 2886.415,
+      "logical_steps_per_second": 1.111,
+      "parent_tracemalloc_peak_mib": 0.419,
+      "parent_peak_rss_mib": 41.734,
+      "child_peak_rss_mib": 40.672,
+      "mean_result_json_bytes": 15563,
+      "raw_seconds": [
+        2.8141196250217035,
+        2.648390082991682,
+        2.7347178750205785,
+        2.631559874978848,
+        2.8864153339527547,
+        2.5263317089993507,
+        2.688906625029631,
+        2.621194416016806,
+        2.8177294170018286,
+        2.6342035839916207
+      ]
+    },
+    {
+      "version": "current",
+      "reporter": true,
+      "samples": 10,
+      "steps_per_run": 3,
+      "p50_ms": 4597.048,
+      "p95_ms": 4758.281,
+      "logical_steps_per_second": 0.674,
+      "parent_tracemalloc_peak_mib": 0.721,
+      "parent_peak_rss_mib": 41.438,
+      "child_peak_rss_mib": 40.672,
+      "mean_result_json_bytes": 15557,
+      "raw_seconds": [
+        3.9170532500138506,
+        3.757028459047433,
+        4.512985999986995,
+        4.641670792014338,
+        4.648294041980989,
+        4.552424458030146,
+        4.437802249973174,
+        4.650307583040558,
+        4.758280917012598,
+        4.66334987495793
+      ]
+    }
+  ]
+}

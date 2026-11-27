@@ -1,0 +1,19 @@
+{
+  "schema_version": "2.0",
+  "name": "Login and read contract example",
+  "mode": "verify",
+  "limits": {"timeout": 60, "max_instances": 10},
+  "requests": [
+    {
+      "step_id": "login", "method": "POST", "url": "https://example.test/login",
+      "body": {"account": "example"},
+      "assertions": [{"type": "status_code", "config": {"expected": 200}}],
+      "extracts": [{"name": "session", "type": "json_path", "expression": "$.session", "required": true}]
+    },
+    {
+      "step_id": "read", "method": "GET", "url": "https://example.test/item",
+      "headers": {"Authorization": "Bearer {{session}}"}, "depends_on": ["login"],
+      "assertions": [{"type": "status_code", "config": {"expected": 200}}]
+    }
+  ]
+}

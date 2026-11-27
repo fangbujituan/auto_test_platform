@@ -1,0 +1,50 @@
+# ATP 前端 (Vue 3 + Vite)
+
+自动化测试平台前端，基于 Vue 3 + Element Plus + Vite 构建。
+
+## 技术栈
+
+- Vue 3（Composition API / `<script setup>`）
+- Vite 7.x — 构建工具
+- Element Plus — UI 组件库
+- Vue Router 4 — 路由管理
+- Axios — HTTP 客户端
+- WangEditor — 富文本编辑器
+
+## 快速开始
+
+```bash
+npm install
+npm run dev
+```
+
+开发服务器运行在 http://localhost:5173
+
+## 构建
+
+```bash
+npm run build
+npm run preview   # 预览构建产物
+```
+
+## 测评
+
+顶部 Agent、Skill、CLI 测评分别进入 `/evaluations/agent`、`/evaluations/skill`、`/evaluations/cli` 列表。三类复用列表和详情组件，详情路径为 `/evaluations/<type>/<evaluationId>`。搜索条件与分页参数保留在 URL 中。
+
+测评页面使用不带项目切换的公共页头，并保留公共页尾；项目页面仍保留项目切换。测评记录通过 `/api/evaluations` 接口查询、创建、执行、取消和删除，不再读取本地演示数据或保存浏览器删除状态。
+
+新建测评时从 `/api/evaluation-suites` 选择服务端配置的测评对象和用例套件。没有可用套件时显示配置提示。创建后在详情页开始测评；执行中的列表和详情自动刷新，终态停止轮询。详情展示实际节点、检查项的预期与实际、执行日志和可下载产物，所有产物请求使用当前登录鉴权。
+
+Skill 测评另外选择来源和执行 Agent：来源支持 ATP 服务端本地文件 / 目录，或 HTTPS Git 仓库（可指定分支 / 标签与仓库内 Skill 目录）；执行 Agent 来自 `/api/evaluation-agents`。前端不会提交任意 Shell 命令，来源访问范围与 Agent 执行配置由服务端管理。
+
+## 项目结构
+
+```
+src/
+├── api/            # 后端 API 请求封装
+├── components/     # 公共组件（AI 聊天、JSON 编辑器、环境变量面板等）
+├── views/          # 页面视图
+├── router/         # 路由配置
+├── App.vue         # 根组件
+└── main.js         # 入口文件
+```

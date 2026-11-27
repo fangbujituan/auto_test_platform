@@ -1,0 +1,207 @@
+"""Single execution pipeline shared by platform, file and direct callers."""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime
+from types import SimpleNamespace
+from urllib.parse import quote
+
+from ..contracts import check_target
+from ..results import StepResult, AssertionOutcome, ExtractOutcome
+from ..checks import validate_assertion, validate_extractor
+from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
+from ..http.custom import send_custom_transport, transport_state, apply_transport_state
+from ..http.headers import merge_headers
+
+
+def _check(assertion, response, config, variables, responses, target_id):
+    result = assertion.check(response, config, SimpleNamespace(variables=variables, responses=responses, target_id=target_id))
+    if not isinstance(result, AssertionOutcome) or type(result.passed) is not bool:
+        raise TypeError('Assertion plugin must return AssertionOutcome with boolean passed')
+    return result
+
+
+def _extract(extractor, response, rule):
+    result = extractor.extract(response, rule.name, rule.expression, rule.default)
+    if not isinstance(result, ExtractOutcome) or type(result.succeeded) is not bool:
+        raise TypeError('Extractor plugin must return ExtractOutcome with boolean succeeded')
+    return result
+
+
+def _send_custom(client_type, state, request):
+    return send_custom_transport(client_type, state, request)
+
+
+class StepExecutor:
+    def __init__(self, http_client):
+        self._http = http_client
+
+    def execute(self, spec, ctx, step_index):
+        start = datetime.now()
+        result = StepResult(name=spec.name, api_id=spec.api_id, case_id=spec.case_id, step_index=step_index,
+            passed=False, request=None, response=None, assertions=[], extracts=[], duration=0,
+            started_at=start, finished_at=start, status='error', step_id=spec.step_id,
+            target_id=ctx.target_id, data_row_id=ctx.data_row_id, iteration_index=ctx.iteration_index,
+            role=spec.role, instance_id='/'.join(quote(str(v),safe='') for v in (spec.step_id,ctx.data_row_id,ctx.iteration_index,ctx.target_id)))
+        result._redactor = ctx.redactor
+        cleanup = spec.role == 'cleanup'
+        pending = {}
+        try:
+            ctx.control.check(cleanup=cleanup)
+            rendered = ctx.render_request(spec)
+            rendered = replace(rendered, url=ctx.resolve_full_url(rendered), base_url=None,
+                headers=ctx.merge_global_params_into_headers(rendered.headers))
+            check_target(rendered.url, ctx.policy)
+            # Rendered rules are validated again: runtime values cannot bypass type checks.
+            # Current-step extracted values are resolved when checks run, after extraction.
+            for rule in rendered.extracts: validate_extractor(rule, runtime=True, registry=ctx.extractors)
+            limit = rendered.retry.get('max_attempts', 1)
+            unsigned = rendered
+            for attempt_index in range(limit):
+                ctx.control.check(cleanup=cleanup)
+                # Rebuild dynamic credentials/signatures from the original request,
+                # never feed a previous attempt's auth material back into a signer.
+                rendered = unsigned
+                if rendered.retry.get('idempotency_key'):
+                    rendered = replace(rendered, headers={**rendered.headers, 'Idempotency-Key': str(rendered.retry['idempotency_key'])})
+                rendered = self._auth(rendered, ctx, cleanup=cleanup)
+                now = datetime.now()
+                attempt = {'attempt_id':f'{result.instance_id}/{attempt_index+1}', 'instance_id':result.instance_id,
+                    'step_id':spec.step_id, 'role':spec.role, 'cleanup_on_cancel':spec.cleanup_on_cancel, 'data_row_id':ctx.data_row_id, 'iteration_index':ctx.iteration_index,
+                    'target_id':ctx.target_id, 'run_id':ctx.run_id, 'started_at':now.isoformat(),
+                    'request':{'method':rendered.method,'url':rendered.url,'headers':rendered.headers,
+                               'params':rendered.params,'body':rendered.body,'body_provided':rendered.body_provided},
+                    'response':None,'error':None,'status':'started'}
+                result.attempts.append(attempt)
+                try:
+                    ctx.emit({'type':'attempt_started',**attempt})
+                except Exception as exc:
+                    # Admission evidence failed before transport was invoked. Retain a
+                    # terminal, explicitly unsent record; never retry the business call.
+                    attempt.update(status='not_sent', error=str(exc), error_type=type(exc).__name__,
+                        finished_at=datetime.now().isoformat(), elapsed_ms=(datetime.now()-now).total_seconds()*1000)
+                    raise
+                try:
+                    from ..http.client import HttpClient
+                    if type(self._http) is HttpClient:
+                        record, response, error, error_type = self._http.send(rendered, control=ctx.control, cleanup=cleanup, target_policy=ctx.policy)
+                    else:
+                        response_data, state = ctx.control.call(_send_custom, type(self._http), transport_state(self._http), rendered,
+                            timeout=rendered.timeout, cleanup=cleanup)
+                        apply_transport_state(self._http, state)
+                        record, response, error, error_type = response_data
+                    result.request, result.response = record, response
+                    result.error, result.error_type = error, error_type
+                    attempt.update(request=record.to_dict() if record else attempt['request'],
+                        response=response.to_dict() if response else None, error=error, error_type=error_type,
+                        status='error' if error else 'finished')
+                except BaseException as exc:
+                    if isinstance(exc, (KeyboardInterrupt, SystemExit)): raise
+                    attempt.update(error=str(exc),error_type=type(exc).__name__,status='cancelled' if isinstance(exc,RunCancelled) else 'error')
+                    raise
+                finally:
+                    attempt.update(finished_at=datetime.now().isoformat(),elapsed_ms=(datetime.now()-now).total_seconds()*1000)
+                    ctx.emit({'type':'attempt_finished',**attempt})
+                ctx.control.check(cleanup=cleanup)
+                code = result.response.status_code if result.response else None
+                should_retry = bool(result.error) or code in rendered.retry.get('statuses', [])
+                if code == 401 and rendered.auth and attempt_index + 1 < limit:
+                    from ..extensions.auth import refresh_auth
+                    should_retry = refresh_auth(rendered.auth, ctx, code, cleanup=cleanup) or should_retry
+                if not should_retry or attempt_index + 1 == limit: break
+                ctx.control.wait(rendered.retry.get('backoff', 0), cleanup=cleanup)
+            result.recovered = len(result.attempts) > 1 and not result.error
+            if result.error:
+                result.status = 'error'
+                return result
+            response = result.response
+            if response is None: raise ValueError('Transport returned neither response nor error')
+            for rule in rendered.extracts:
+                plugin = ctx.extractors[rule.type]
+                outcome = ctx.control.call(_extract, plugin, response, rule, cleanup=cleanup)
+                result.extracts.append(outcome)
+                if outcome.succeeded:
+                    pending[rule.name] = outcome.value
+                elif rule.required:
+                    result.error, result.error_type = f'Required extraction failed: {rule.name}', 'ExtractFailedError'
+                elif rule.has_default:
+                    pending[rule.name] = deepcopy(rule.default)
+                    result.warnings.append(f'Optional extraction {rule.name} used default')
+                else:
+                    result.warnings.append(f'Optional extraction {rule.name} missing')
+            variables = {**ctx.variables, **pending}
+            from ..variables.resolver import VariableResolver
+            for rule in rendered.assertions:
+                try:
+                    resolver = VariableResolver()
+                    config = resolver.render_value(rule.config, variables)
+                    if resolver.missing_keys: raise ValueError('Missing check variables: '+', '.join(sorted(resolver.missing_keys)))
+                    rule = replace(rule, config=config)
+                    validate_assertion(rule, runtime=True, registry=ctx.assertions)
+                    outcome = ctx.control.call(_check, ctx.assertions[rule.type], response, rule.config,
+                                               variables, ctx.responses, ctx.target_id, cleanup=cleanup)
+                    if getattr(outcome, 'error', None): result.error, result.error_type = outcome.error, 'PluginError'
+                except (RunCancelled, RunDeadlineExceeded, OwnershipLost):
+                    raise
+                except Exception as exc:
+                    outcome = AssertionOutcome(type=rule.type, name=rule.name, passed=False,
+                        message=str(exc), error=type(exc).__name__)
+                    result.error, result.error_type = str(exc), type(exc).__name__
+                result.assertions.append(outcome)
+            if rendered.poll:
+                outcome = self._poll(unsigned, ctx, variables, cleanup=cleanup)
+                result.assertions.append(outcome)
+                if outcome.error: result.error, result.error_type = outcome.message, outcome.error
+            if rendered.role in ('setup', 'cleanup'):
+                result.assertions.append(AssertionOutcome(type='action_status',name='Action response status',
+                    passed=response.status_code in rendered.action_statuses,
+                    message='Explicit action condition',expected=rendered.action_statuses,actual=response.status_code))
+            ctx.control.check(cleanup=cleanup)
+            if result.error: result.status = 'error'
+            elif any(not a.passed for a in result.assertions): result.status = 'failed'
+            elif not result.assertions: result.status = 'unverified'
+            else: result.status = 'passed'
+            result.passed = result.status == 'passed'
+            if result.passed:
+                ctx.update_extracted(pending)
+            else:
+                # A failed producer must also invalidate an older value with the same name.
+                for rule in rendered.extracts: ctx._extracted.pop(rule.name, None)
+            ctx.responses[spec.response_name or spec.step_id] = response
+        except OwnershipLost as exc:
+            result.status, result.error, result.error_type = 'error', str(exc), 'OwnershipLost'
+        except RunCancelled as exc:
+            result.status, result.reason = 'cancelled', str(exc)
+        except RunDeadlineExceeded as exc:
+            result.status, result.error, result.error_type = 'error', str(exc), type(exc).__name__
+        except Exception as exc:
+            result.status, result.error, result.error_type = 'error', str(exc), type(exc).__name__
+        finally:
+            if result.status != 'passed':
+                ctx.invalid_variables.update(r.name for r in spec.extracts)
+                for rule in spec.extracts: ctx._extracted.pop(rule.name, None)
+            result.finished_at = datetime.now()
+            result.duration = (result.finished_at-start).total_seconds()
+            result.passed = result.status == 'passed'
+            result.recovered = len(result.attempts) > 1 and result.passed
+        return result
+
+    def _auth(self, rendered, ctx, *, cleanup):
+        if not rendered.auth: return rendered
+        from ..extensions.auth import prepare_auth
+        return replace(rendered, headers=merge_headers(rendered.headers,
+            prepare_auth(rendered.auth, ctx, cleanup=cleanup, request=rendered, client=self._http)))
+
+    def _poll(self, rendered, ctx, variables, *, cleanup):
+        from ..extensions.poll import run_poll
+        from ..variables.resolver import VariableResolver
+        resolver = VariableResolver()
+        config = resolver.render_value(rendered.poll, variables)
+        if resolver.missing_keys: raise ValueError('Missing poll variables')
+        observation = run_poll(config, ctx, request=rendered, client=self._http, cleanup=cleanup)
+        ctx.emit({'type':'poll_completed','run_id':ctx.run_id,'step_id':rendered.step_id,
+                  'target_id':ctx.target_id,'result':observation.to_dict()})
+        return AssertionOutcome(type='poll',name='Eventual conditions',passed=observation.success,
+            message=observation.error or observation.status,actual=observation.to_dict(),
+            error=observation.error if observation.status == 'error' else None)

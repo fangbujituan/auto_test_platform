@@ -1,0 +1,6 @@
+[
+  {"id":"codex","name":"Codex","enabled":true,"engine":{"name":"codex","model":{},"kwargs":{"bypass_sandbox":false}},"requiredCommands":["codex"],"environment":{"type":"none"},"singleTurnOnly":true},
+  {"id":"tenantry_agent","name":"租户A Agent","enabled":false,"unavailableReason":"请配置租户A Agent 的执行适配器"},
+  {"id":"example_agent","name":"示例 Agent","enabled":false,"unavailableReason":"请配置 示例 Agent 的执行适配器"},
+  {"id":"kiro","name":"Kiro","enabled":false,"unavailableReason":"请配置 Kiro 的执行适配器"}
+]

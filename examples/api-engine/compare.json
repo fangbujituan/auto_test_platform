@@ -1,0 +1,12 @@
+{
+  "schema_version": "2.0", "name": "Isolated target comparison", "mode": "verify",
+  "targets": [{"id": "base", "base_url": "https://base.example.test"}, {"id": "next", "base_url": "https://next.example.test"}],
+  "data_rows": [{"id": "first", "values": {"id": 1}}, {"id": "second", "values": {"id": 2}}],
+  "requests": [{
+    "step_id": "read", "method": "GET", "url": "/items/{{id}}",
+    "assertions": [
+      {"type": "status_code", "config": {"expected": 200}},
+      {"type": "response_compare", "config": {"response_id": "read", "target_id": "base", "path": "$", "ignore_paths": []}}
+    ]
+  }]
+}
