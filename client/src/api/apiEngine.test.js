@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const request = vi.hoisted(() => vi.fn())
 vi.mock('./request', () => ({ default: request }))
 import { submitManaged, waitForEngineResult } from './apiEngine'
-import { testApi } from './api'
+import { testApi, testApiCase } from './api'
 import { authState } from '../stores/auth'
 
 function memoryStorage() {
@@ -18,6 +18,21 @@ beforeEach(() => {
 })
 
 describe('API engine submissions and queries', () => {
+  it('executes a saved API case through its own route and submission scope', async () => {
+    const data = { request: { method: 'POST', body: false }, environment_id: 3 }
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'case-run', state: 'queued' } })
+    request.mockResolvedValueOnce({ data: { run_id: 'case-run', state: 'finished', result: {
+      gate: 'blocked', verdict: 'unverified', steps: [{ status: 'unverified', response: { status_code: 200, body: null } }]
+    } } })
+    const response = await testApiCase(1, 7, 7, data)
+    expect(request.mock.calls[1][0]).toMatchObject({ url: '/projects/1/apis/7/cases/7/test',
+      data: { ...data, execution_version: '2.0' } })
+    expect(response.data.response.body).toBeNull()
+    expect(sessionStorage.getItem('api-engine-submission:1:api-case:1:7:7')).toBeNull()
+    expect(sessionStorage.getItem('api-engine-submission:1:api:1:7')).toBeNull()
+  })
+
   it('returns a missing-target debug result without polling or retaining a pending submission', async () => {
     const notExecuted = { code: 0, data: {
       execution_status: 'not_executed', success: false, passed: false, gate: 'blocked',

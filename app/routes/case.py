@@ -12,6 +12,7 @@ from app.models.base import db
 from app.models.case import TestCase
 from app.schemas.common import MessageResponseSchema
 from app.schemas.case import CaseCreateSchema, CaseUpdateSchema, CaseQuerySchema
+from app.services.api_engine_host import HostError
 
 case_blp = Blueprint(
     "case", __name__,
@@ -21,6 +22,11 @@ case_blp = Blueprint(
 
 # 向后兼容
 case_bp = case_blp
+
+
+@case_blp.errorhandler(HostError)
+def case_error(error):
+    return jsonify({"code": 1, "message": error.message, "error": error.to_dict()}), error.status
 
 
 @case_blp.route("")
@@ -80,6 +86,9 @@ class CaseDetailView(MethodView):
         """更新测试用例。"""
         case = TestCase.query.get_or_404(case_id)
 
+        if case.api_id is not None:
+            return jsonify({"code": 1, "message": "派生接口用例请通过来源接口下的用例编辑入口更新"}), 409
+
         for field in ["name", "description", "method", "url", "headers",
                       "params", "body", "expected_status", "expected_response",
                       "status", "priority"]:
@@ -94,6 +103,10 @@ class CaseDetailView(MethodView):
     def delete(self, case_id):
         """删除测试用例。"""
         case = TestCase.query.get_or_404(case_id)
-        db.session.delete(case)
+        if case.api_id is not None:
+            from app.services.api_cases import delete_case
+            delete_case(case)
+        else:
+            db.session.delete(case)
         db.session.commit()
         return jsonify({"code": 0, "message": "删除成功"})

@@ -823,7 +823,9 @@ def payload_for_cases(cases, *, timeout=30, mode="verify"):
     requests = []
     for index, case in enumerate(cases):
         item = TestCaseLoader().load_request(case=case).to_dict()
-        item.update(step_id=f"case-{case.id}-{index}", timeout=timeout)
+        item["step_id"] = f"case-{case.id}-{index}"
+        if getattr(case, "api_id", None) is None:
+            item["timeout"] = timeout
         requests.append(item)
     return {"schema_version": "2.0", "name": "test-case-sequence", "mode": mode, "requests": requests}
 

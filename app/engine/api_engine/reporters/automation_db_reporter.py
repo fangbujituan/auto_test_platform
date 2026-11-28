@@ -39,6 +39,7 @@ class AutomationDbReporter:
     """写 ``task_executions`` / ``task_execution_details`` 的 Reporter。"""
 
     required = True
+    requires_flask_context = True
 
     def __init__(self, *, task_id: int, trigger_source: str = "manual"):
         self.task_id: int = task_id

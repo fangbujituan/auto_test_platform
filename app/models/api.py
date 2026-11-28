@@ -68,7 +68,7 @@ class Api(BaseModel):
             "params": self.params or {},
             "body": self.body,
             "body_type": self.body_type,
-            "response_example": self.response_example or {},
+            "response_example": self.response_example,
             "module": self.module,
             "service": self.service,
             "prefix_url_id": self.prefix_url_id,

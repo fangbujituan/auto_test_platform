@@ -13,6 +13,8 @@ Reporter 框架基础：Protocol 定义。
 - 可选 on_event(event, ctx) 接收 attempt、鉴权与观察的开始/终态证据。
 - 普通回调在有截止时间的子进程中运行，须可序列化；bounded_host 仅供
   自行隔离阻塞 I/O 的可信宿主适配器使用。
+- 需要平台数据库上下文的适配器声明 requires_flask_context=True；
+  同一运行中的其他报告器不会因此初始化 Flask 或数据库组件。
 
 作者: yandc
 """

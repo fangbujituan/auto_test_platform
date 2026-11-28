@@ -185,6 +185,9 @@ class ApiDetailView(MethodView):
         ).first_or_404()
 
         try:
+            from app.models.case import TestCase
+            if TestCase.query.filter_by(api_id=api.id).first() is not None:
+                return jsonify({"code": 1, "message": "接口下还有用例，请先删除用例"}), 409
             db.session.delete(api)
             db.session.commit()
             return jsonify({"code": 0, "message": "删除成功"})
@@ -471,3 +474,107 @@ def _managed_to_legacy_response(record):
             "lifecycle": result.get("lifecycle"), "verdict": result.get("verdict"),
             "report_status": result.get("report_status"), "gate": result.get("gate"),
             "effective_mode": record.effective_mode}
+
+
+def _derived_case(project_id, api_id, case_id):
+    from app.models.case import TestCase
+    return TestCase.query.filter_by(id=case_id, api_id=api_id, project_id=project_id).first_or_404()
+
+
+@api_blp.errorhandler(host.HostError)
+def _api_host_error(error):
+    return jsonify({"code": 1, "message": error.message, "error": error.to_dict()}), error.status
+
+
+@api_blp.route("/<int:api_id>/cases")
+class ApiCasesView(MethodView):
+    @login_required
+    @check_project_permission('read')
+    def get(self, project_id, api_id):
+        from app.models.case import TestCase
+        from app.services.api_cases import serialize_case
+        api = Api.query.filter_by(id=api_id, project_id=project_id).first_or_404()
+        cases = TestCase.query.filter_by(api_id=api_id, project_id=project_id).order_by(TestCase.id).all()
+        return jsonify({"code": 0, "data": [serialize_case(case, api) for case in cases]})
+
+    @login_required
+    @check_project_permission('create')
+    def post(self, project_id, api_id):
+        from app.services.api_cases import save_case, serialize_case
+        api = Api.query.filter_by(id=api_id, project_id=project_id).with_for_update().first_or_404()
+        case = save_case(api, request.get_json(silent=True))
+        db.session.commit()
+        return jsonify({"code": 0, "message": "用例保存成功", "data": serialize_case(case, api)}), 201
+
+
+@api_blp.route("/<int:api_id>/cases/<int:case_id>")
+class ApiCaseDetailView(MethodView):
+    @login_required
+    @check_project_permission('read')
+    def get(self, project_id, api_id, case_id):
+        return jsonify({"code": 0, "data": _derived_case(project_id, api_id, case_id).to_dict()})
+
+    @login_required
+    @check_project_permission('update')
+    def put(self, project_id, api_id, case_id):
+        from app.services.api_cases import save_case, serialize_case
+        api = Api.query.filter_by(id=api_id, project_id=project_id).with_for_update().first_or_404()
+        case = _derived_case(project_id, api_id, case_id)
+        save_case(api, request.get_json(silent=True), case)
+        db.session.commit()
+        return jsonify({"code": 0, "message": "用例保存成功", "data": serialize_case(case, api)})
+
+    @login_required
+    @check_project_permission('delete')
+    def delete(self, project_id, api_id, case_id):
+        from app.services.api_cases import delete_case
+        delete_case(_derived_case(project_id, api_id, case_id))
+        db.session.commit()
+        return jsonify({"code": 0, "message": "用例已删除"})
+
+
+@api_blp.route("/<int:api_id>/cases/<int:case_id>/test")
+class ApiCaseTestView(MethodView):
+    @login_required
+    @check_project_permission('read')
+    def post(self, project_id, api_id, case_id):
+        from app.engine.api_engine.loaders.test_case_loader import TestCaseLoader
+        from app.services.api_cases import validate_request
+        case = _derived_case(project_id, api_id, case_id)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise host.HostError("invalid_case", "请求体必须是 JSON 对象")
+        actor = host.require_project_access(project_id, execute=True)
+        validate_project_reference(Environment, data.get("environment_id"), project_id)
+        overrides = validate_request(data.get("request", {}), project_id)
+        try:
+            spec = TestCaseLoader().load_request(case=case, overrides=overrides)
+            spec.step_id = f"case-{case.id}-0"
+            payload = {"schema_version": "2.0", "name": case.name,
+                       "mode": data.get("mode", "debug"), "requests": [spec.to_dict()]}
+            if current_app.config.get("API_ENGINE_V2_ENABLED", False):
+                operation = host.submit if data.get("execution_version") == "2.0" else host.run_sync
+                record, _ = operation(payload, project_id=project_id, actor_key=actor,
+                    environment_id=data.get("environment_id"), source={"type": "test_cases", "id": case.id},
+                    idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or
+                    (None if data.get("execution_version") == "2.0" else uuid4().hex))
+                if data.get("execution_version") == "2.0" or record.state in host.ACTIVE:
+                    return jsonify({"code": 0, "data": record.to_dict(include_result=True)}), 202 if record.state in host.ACTIVE else 200
+                return jsonify({"code": 0, "data": _managed_to_legacy_response(record)})
+            step = get_api_engine().run_case_request(case=case, overrides=overrides,
+                                                    environment_id=data.get("environment_id"))
+            return jsonify({"code": 0, "data": _step_to_legacy_response(step)})
+        except host.HostError as exc:
+            errors = exc.details.get("errors", [])
+            if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
+                    and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
+                return _missing_api_target_response(errors[0])
+            raise
+        except LoaderError as exc:
+            raise host.HostError("case_not_found", exc.message, 404) from exc
+        except InvalidRequestSpecError as exc:
+            if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
+                return _missing_api_target_response(exc.details)
+            raise host.HostError("invalid_spec", exc.message, 400, exc.details) from exc
+        except ApiEngineError as exc:
+            raise host.HostError("engine_error", exc.message, 500, exc.details) from exc

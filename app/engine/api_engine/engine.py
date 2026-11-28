@@ -299,6 +299,16 @@ class ApiEngine:
         )
         return self._run_collection(collection, extra_reporters)
 
+    def run_case_request(self, *, case, overrides=None, environment_id=None) -> StepResult:
+        """Debug a saved case with temporary edits and the legacy platform context."""
+        spec = self._case_loader.load_request(case=case, overrides=overrides)
+        collection = CollectionSpec(name=case.name, project_id=case.project_id,
+                                    environment_id=environment_id, requests=[spec])
+        result = self._run_collection(collection, [TestResultDbReporter()])
+        if not result.steps:
+            raise RuntimeError("run_case_request 未产生步骤结果")
+        return result.steps[0]
+
     # ==================================================================
     # Phase 3：自动化任务
     # ==================================================================

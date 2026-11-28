@@ -12,24 +12,10 @@ from ..results import CollectionResult, StepResult, aggregate
 from ..assertions.base import AssertionRegistry
 from ..extractors.base import ExtractorRegistry
 from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
+from ..reporters._worker import _invoke_reporter
 from ..http.custom import (transport_state, apply_transport_state, restore_transport,
                            clone_custom_transport, close_custom_transport)
 from .step_executor import StepExecutor
-
-
-def _invoke_reporter(reporter, hook, payload, report_ctx, flask_config):
-    if flask_config:
-        from flask import Flask
-        from app.models.base import db
-        app = Flask('engine-report-sink')
-        app.config.update(flask_config)
-        db.init_app(app)
-        with app.app_context():
-            getattr(reporter, hook)(payload, report_ctx)
-            db.session.remove()
-    else:
-        getattr(reporter, hook)(payload, report_ctx)
-    return reporter.__dict__
 
 
 class RequiredReportError(RuntimeError):
@@ -74,8 +60,8 @@ class SequenceRunner:
         report_ctx = SimpleNamespace(run_id=ctx.run_id, project_id=ctx.project_id,
             environment_id=ctx.environment_id, started_at=started, variables={}, warnings=[])
         flask_config = None
-        # Only the explicit legacy persistence adapter imports Flask. Pure runs do not.
-        if any(type(r).__module__.endswith(('automation_db_reporter','test_result_db_reporter')) for r in self._reporters):
+        # Only persistence adapters opt into Flask; sibling reporters stay pure.
+        if any(getattr(r, 'requires_flask_context', False) for r in self._reporters):
             from flask import current_app, has_app_context
             if has_app_context():
                 flask_config = {k:current_app.config[k] for k in
@@ -89,6 +75,10 @@ class SequenceRunner:
             for reporter in self._reporters:
                 callback = getattr(reporter, hook, None)
                 if callback is None: continue
+                # Match the function, not the hook name, so subclass overrides
+                # still execute even when their inherited implementation is a no-op.
+                if getattr(callback, '__func__', callback) in getattr(reporter, '_noop_reporter_hooks', ()):
+                    continue
                 try:
                     safe_payload = _redacted(payload,ctx.redactor)
                     if getattr(reporter, 'bounded_host', False):
@@ -97,7 +87,8 @@ class SequenceRunner:
                         callback(safe_payload, host_ctx)
                     else:
                         state = ctx.control.call(_invoke_reporter, reporter, hook, safe_payload, report_ctx,
-                            flask_config, cleanup=True)
+                            flask_config if getattr(reporter, 'requires_flask_context', False) else None,
+                            cleanup=True)
                         reporter.__dict__.update(state)
                 except Exception as exc:
                     report_failures.append({'reporter':type(reporter).__name__, 'phase':hook,

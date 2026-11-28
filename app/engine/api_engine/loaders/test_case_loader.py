@@ -1,6 +1,9 @@
 """
 TestCaseLoader：``test_cases`` 表 → RequestSpec。
 
+带 api_id 的派生用例通过 ApiModelLoader 动态继承接口，再应用用例自己的请求覆盖；
+断言始终继承接口，不使用旧独立用例的 expected_* 自动断言。
+
 用例字段映射：
 - ``id``               → ``RequestSpec.case_id``（外部引用，给 reporter 用）
 - ``name``             → ``RequestSpec.name``
@@ -50,6 +53,7 @@ class TestCaseLoader(BaseLoader):
         *,
         case_id: int | None = None,
         case=None,
+        overrides: dict[str, Any] | None = None,
     ) -> RequestSpec:
         """根据 ``case_id`` 或已查询的 ``TestCase`` 实例构造 RequestSpec。
 
@@ -59,6 +63,19 @@ class TestCaseLoader(BaseLoader):
             LoaderError: 找不到对应 case_id 时
         """
         case = case if case is not None else self._fetch(case_id)
+        if getattr(case, "api_id", None) is not None:
+            from app.engine.api_engine.loaders.api_model_loader import ApiModelLoader
+            from app.services.api_cases import REQUEST_FIELDS
+            effective_overrides = {key: value for key, value in (case.request_overrides or {}).items()
+                                   if key in REQUEST_FIELDS}
+            effective_overrides.update({key: value for key, value in (overrides or {}).items()
+                                       if key in REQUEST_FIELDS})
+            spec = ApiModelLoader().load_request(api_id=case.api_id, project_id=case.project_id,
+                                                 overrides=effective_overrides)
+            spec.name = case.name
+            spec.api_id = None
+            spec.case_id = case.id
+            return spec
         return self._to_spec(case)
 
     # ------------------------------------------------------------------

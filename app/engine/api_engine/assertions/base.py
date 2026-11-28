@@ -12,8 +12,8 @@ Assertion 框架核心：
         def check(self, response, config, ctx):
             ...
 
-只要 ``app.engine.api_engine.assertions`` 子包被 import（顶层 ``__init__.py``
-已触发），自定义断言模块就会自动注册。
+导入 ``app.engine.api_engine.assertions`` 子包会注册内置断言；加载 ApiEngine
+门面也会触发该初始化。自定义断言模块需由调用方显式 import 后注册。
 
 作者: yandc
 """

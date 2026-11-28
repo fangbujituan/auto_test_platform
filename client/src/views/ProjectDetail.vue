@@ -86,9 +86,9 @@
                     {{ data.method }}
                   </el-tag>
                   
-                  <!-- 用例图标（预留） -->
-                  <el-icon v-else-if="data.type === 'case'" class="node-icon case-icon">
-                    <Document />
+                  <!-- 接口用例 -->
+                  <el-icon v-else-if="data.type === 'api_case' || data.type === 'case'" class="node-icon case-icon">
+                    <DocumentChecked />
                   </el-icon>
                   
                   <!-- 节点名称 -->
@@ -157,6 +157,21 @@
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
+                  <el-dropdown
+                    v-else-if="data.type === 'api_case'"
+                    @command="() => deleteApiCaseConfirm(data)"
+                    trigger="click"
+                  >
+                    <el-icon class="action-icon"><MoreFilled /></el-icon>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="delete">
+                          <el-icon><Delete /></el-icon>
+                          删除用例
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
               </div>
             </template>
@@ -221,13 +236,38 @@
           :folder-id="activeTab.folderId"
           :folder-options="folderTreeOptions"
           :api-data="activeTab.apiData"
+          :is-case="activeTab.type === 'api_case'"
+          :case-breadcrumbs="caseBreadcrumbs"
           :prefix-urls="currentEnvPrefixUrls"
           @send="sendRequest"
-          @save="saveApiChanges"
+          @save-as-case="showSaveAsCase"
           @update:folder-id="(val) => { activeTab.folderId = val }"
         />
       </div>
       </div>
+
+      <el-dialog
+        v-model="saveCaseDialogVisible"
+        title="保存为用例"
+        width="480px"
+        :close-on-click-modal="false"
+        :close-on-press-escape="!savingCase"
+        :show-close="!savingCase"
+      >
+        <el-form label-width="90px" @submit.prevent="confirmSaveAsCase">
+          <el-form-item label="用例名称" required :error="saveCaseNameError">
+            <el-input v-model="saveCaseName" placeholder="请输入用例名称" maxlength="200" show-word-limit autofocus @input="saveCaseNameError = ''" />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="saveCaseResponse">保存响应</el-checkbox>
+            <div v-if="!canSaveCaseResponse" class="save-case-hint">当前没有响应，保存后响应为空。</div>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button :disabled="savingCase" @click="saveCaseDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="savingCase" @click="confirmSaveAsCase">保存</el-button>
+        </template>
+      </el-dialog>
 
       <!-- 测试结果对话框 -->
       <el-dialog
@@ -459,7 +499,7 @@ import {
   FolderAdd,
   Connection,
   VideoPlay,
-  Document,
+  DocumentChecked,
   DocumentAdd,
   DocumentCopy,
   Search,
@@ -475,8 +515,11 @@ import {
   Rank
 } from '@element-plus/icons-vue'
 import { getFolderTree, createFolder, updateFolder, deleteFolder, initProjectFolders } from '../api/folder'
-import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest } from '../api/api'
+import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest,
+  getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase } from '../api/api'
 import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
+import { apiCaseRequest, apiCasePayload, apiCaseRequestChanges, rebaseApiCaseAfterSave,
+  apiResourceKey, findApiResource, cloneApiValue } from '../utils/apiCase'
 import { useApiDirectoryResize } from '../composables/useApiDirectoryResize'
 import MainLayout from '../components/MainLayout.vue'
 import ProjectSidebar from '../components/ProjectSidebar.vue'
@@ -507,7 +550,7 @@ const treeRef = ref(null)
 const treeProps = {
   children: 'children',
   label: 'name',
-  isLeaf: (data) => data.type === 'api' || data.type === 'case'  // 接口和用例是叶子节点
+  isLeaf: (data) => data.type === 'api_case' || data.type === 'case' || (data.type === 'api' && !data.children?.length)
 }
 
 const apis = ref([])
@@ -540,6 +583,14 @@ const testResultDialogVisible = ref(false)
 const testResult = ref(null)
 const testingApi = ref(false)
 const savingApi = ref(false)
+const savingCase = ref(false)
+const saveCaseDialogVisible = ref(false)
+const saveCaseName = ref('')
+const saveCaseNameError = ref('')
+const saveCaseResponse = ref(true)
+const saveCaseSourceTabId = ref(null)
+const saveCaseSourceTab = computed(() => openTabs.value.find(tab => tab.id === saveCaseSourceTabId.value))
+const canSaveCaseResponse = computed(() => saveCaseSourceTab.value?.responseData?.responseSnapshot != null)
 
 // ===== Tab 管理 =====
 const openTabs = ref([])
@@ -548,8 +599,26 @@ let tabIdCounter = 0
 
 const activeTab = computed(() => openTabs.value.find(t => t.id === activeTabId.value) || null)
 
+const caseBreadcrumbs = computed(() => {
+  if (activeTab.value?.type !== 'api_case') return []
+  const apiId = activeTab.value.apiId
+  const findSourcePath = (nodes, ancestors = []) => {
+    for (const node of nodes) {
+      const crumb = { id: node._node_key || apiResourceKey(node.type, node.raw_id ?? node.id), name: node.name, type: node.type }
+      if (node.type === 'api' && String(node.raw_id ?? node.id) === String(apiId)) return [...ancestors, crumb]
+      if (node.type === 'folder') {
+        const path = findSourcePath(node.children || [], [...ancestors, crumb])
+        if (path) return path
+      }
+    }
+    return null
+  }
+  return findSourcePath(treeData.value) || []
+})
+
 // 创建空的 editableApi 数据
 const createEmptyApi = () => ({
+  ...apiCaseRequest(),
   name: '',
   method: 'GET',
   base_url: '',
@@ -565,24 +634,37 @@ const createEmptyApi = () => ({
 
 // 创建空的 responseData
 const createEmptyResponse = () => ({
-  statusCode: 200,
+  statusCode: 0,
   body: null,
   headers: null,
   info: null,
   duration: null,
   size: null,
   timestamp: null,
-  requestInfo: null
+  requestInfo: null,
+  responseSnapshot: null
 })
 
 // 从 response_example 还原 responseData（仅还原响应 body）
 const buildResponseFromExample = (example) => {
-  if (!example || Object.keys(example).length === 0) return createEmptyResponse()
+  if (example === undefined || example === null) return createEmptyResponse()
   return {
     ...createEmptyResponse(),
-    body: example
+    body: cloneApiValue(example),
+    responseSnapshot: { body: cloneApiValue(example), headers: null, status_code: 0 },
   }
 }
+
+const buildResponseFromSnapshot = (snapshot) => snapshot == null ? createEmptyResponse() : ({
+  ...createEmptyResponse(),
+  statusCode: snapshot.status_code ?? 0,
+  body: cloneApiValue(snapshot.body),
+  bodyRaw: snapshot.body_raw ?? null,
+  headers: cloneApiValue(snapshot.headers),
+  size: snapshot.size ?? null,
+  info: { response: cloneApiValue(snapshot) },
+  responseSnapshot: cloneApiValue(snapshot),
+})
 
 // 深比较两个对象是否相等（用于判断接口是否被修改）
 const isDeepEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -598,37 +680,34 @@ const checkTabModified = (tab) => {
 // 打开一个已有接口的 tab
 const openApiTab = (apiData) => {
   // 已有 tab 则切过去
-  const existing = openTabs.value.find(t => !t.isNew && t.rawId === apiData.raw_id)
+  const type = apiData.type === 'api_case' ? 'api_case' : 'api'
+  const rawId = apiData.raw_id ?? apiData.id
+  const existing = openTabs.value.find(t => !t.isNew && t.type === type && t.rawId === rawId)
   if (existing) {
     activeTabId.value = existing.id
     return
   }
   const id = `tab_${++tabIdCounter}`
   const snapshot = {
+    ...apiCaseRequest(type === 'api_case' ? apiData.request : apiData),
     name: apiData.name || '',
-    method: apiData.method || 'GET',
-    base_url: apiData.base_url || '',
-    path: apiData.path || '',
     description: apiData.description || '',
-    headers: JSON.parse(JSON.stringify(apiData.headers || {})),
-    params: JSON.parse(JSON.stringify(apiData.params || {})),
-    body: JSON.parse(JSON.stringify(apiData.body || {})),
-    body_type: apiData.body_type || 'json',
-    prefix_url_id: apiData.prefix_url_id || null,
     status: apiData.status !== undefined ? apiData.status : 1
   }
   openTabs.value.push({
     id,
-    rawId: apiData.raw_id,
+    type,
+    rawId,
+    apiId: type === 'api_case' ? apiData.api_id : rawId,
     folderId: apiData.folder_id,
     name: apiData.name || '未命名接口',
-    method: apiData.method || 'GET',
+    method: snapshot.method,
     isNew: false,
     modified: false,
     editableApi: JSON.parse(JSON.stringify(snapshot)),
     _snapshot: snapshot,
     _snapshotFolderId: apiData.folder_id,
-    responseData: buildResponseFromExample(apiData.response_example),
+    responseData: type === 'api_case' ? buildResponseFromSnapshot(apiData.response_snapshot) : buildResponseFromExample(apiData.response_example),
     apiData // 保留原始数据引用
   })
   activeTabId.value = id
@@ -639,6 +718,7 @@ const openNewTab = (folderId = null, editableOverride = null) => {
   const id = `tab_${++tabIdCounter}`
   openTabs.value.push({
     id,
+    type: 'api',
     rawId: null,
     folderId,
     name: editableOverride?.name || '新建接口',
@@ -655,11 +735,12 @@ const openNewTab = (folderId = null, editableOverride = null) => {
 }
 
 const switchTab = (tabId) => {
+  nodeSelectionVersion++
   activeTabId.value = tabId
   // 同步中间栏树选中状态
   const tab = openTabs.value.find(t => t.id === tabId)
   if (tab && tab.rawId && treeRef.value) {
-    const node = findNodeById(treeData.value, tab.rawId)
+    const node = findNodeById(treeData.value, tab.rawId, tab.type)
     if (node) {
       treeRef.value.setCurrentKey(node._node_key)
     }
@@ -777,8 +858,12 @@ onMounted(() => {
 
 // 快捷键处理
 const handleKeyDown = (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault()
+    if (saveCaseDialogVisible.value) {
+      confirmSaveAsCase()
+      return
+    }
     if (activeTab.value) {
       saveApiChanges()
     }
@@ -802,12 +887,14 @@ const loadTree = async () => {
   loading.value = true
   try {
     const res = await getFolderTree(projectId.value)
-    console.log('目录树数据:', res)
     treeData.value = injectNodeKeys(res.data || [])
-    console.log('treeData:', treeData.value)
+    await nextTick()
+    if (activeTab.value?.rawId) revealTreeResource(activeTab.value.rawId, activeTab.value.type)
+    return true
   } catch (error) {
     console.error('加载目录树失败:', error)
     ElMessage.error('加载目录树失败')
+    return false
   } finally {
     loading.value = false
   }
@@ -859,10 +946,26 @@ const getMethodType = (method) => {
 }
 
 // 树节点点击
-const handleNodeClick = (data) => {
+let nodeSelectionVersion = 0
+const handleNodeClick = async (data) => {
+  const selection = ++nodeSelectionVersion
   if (data.type === 'api') {
     openApiTab(data)
     currentFolder.value = null
+  } else if (data.type === 'api_case') {
+    currentFolder.value = null
+    const existing = openTabs.value.find(tab => tab.type === 'api_case' && tab.rawId === data.raw_id)
+    if (existing) {
+      switchTab(existing.id)
+      return
+    }
+    try {
+      const response = await getApiCase(projectId.value, data.api_id, data.raw_id)
+      if (selection !== nodeSelectionVersion) return
+      openApiTab({ ...data, ...response.data, id: data.id, type: 'api_case', raw_id: data.raw_id })
+    } catch (error) {
+      console.error('加载接口用例失败:', error)
+    }
   } else if (data.type === 'folder') {
     currentFolder.value = data
   }
@@ -875,7 +978,7 @@ const handleNodeClick = (data) => {
 // 因为 folder/api/case 各自的 raw_id 来自不同表，仅用 raw_id 会撞 → setCurrentKey 等会跳错节点
 const injectNodeKeys = (nodes) => {
   for (const n of nodes) {
-    n._node_key = `${n.type}_${n.raw_id ?? n.id}`
+    n._node_key = apiResourceKey(n.type, n.raw_id ?? n.id)
     if (n.children && n.children.length) injectNodeKeys(n.children)
   }
   return nodes
@@ -901,7 +1004,7 @@ const getNodeStats = (node) => {
         if (child.children) {
           countChildren(child.children)
         }
-      } else if (child.type === 'case') {
+      } else if (child.type === 'case' || child.type === 'api_case') {
         caseCount++
       }
     }
@@ -961,13 +1064,32 @@ const deleteApiConfirm = (api) => {
       await deleteApiRequest(projectId.value, api.raw_id)
       ElMessage.success('删除成功')
       // 关闭对应的 tab
-      const tab = openTabs.value.find(t => t.rawId === api.raw_id)
-      if (tab) closeTab(tab.id)
-      loadTree()
+      for (const tab of [...openTabs.value]) {
+        if ((tab.type === 'api' && tab.rawId === api.raw_id) ||
+            (tab.type === 'api_case' && tab.apiId === api.raw_id)) closeTab(tab.id)
+      }
+      await loadTree()
     } catch (error) {
       console.error('删除失败:', error)
     }
   }).catch(() => {})
+}
+
+const deleteApiCaseConfirm = async (apiCase) => {
+  try {
+    await ElMessageBox.confirm(`确定要删除用例"${apiCase.name}"吗？`, '删除用例', {
+      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning'
+    })
+    const caseId = apiCase.raw_id ?? apiCase.id
+    await deleteApiCase(projectId.value, apiCase.api_id, caseId)
+    for (const tab of [...openTabs.value]) {
+      if (tab.type === 'api_case' && tab.rawId === caseId) closeTab(tab.id)
+    }
+    ElMessage.success('用例已删除')
+    await loadTree()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') console.error('删除接口用例失败:', error)
+  }
 }
 
 // 树节点右键菜单
@@ -1004,7 +1126,7 @@ const handleCurlParsed = (parsed) => {
     status: 1
   }
   openNewTab(null, editableOverride)
-  ElMessage.success('cURL已解析，请编辑后点击保存')
+  ElMessage.success('cURL已解析，请编辑后按 Ctrl/Cmd+S 保存接口')
 }
 
 // 目录操作
@@ -1182,37 +1304,30 @@ const showCreateDialog = (folderId = null) => {
 // 删除当前接口
 const deleteCurrentApi = () => {
   if (!activeTab.value || activeTab.value.isNew) return
-  
-  ElMessageBox.confirm(
-    `确定要删除接口"${activeTab.value.editableApi.name}"吗？`,
-    '删除确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    try {
-      await deleteApiRequest(projectId.value, activeTab.value.rawId)
-      ElMessage.success('删除成功')
-      closeTab(activeTab.value.id)
-      loadTree()
-      loadCategories()
-    } catch (error) {
-      console.error('删除失败:', error)
-    }
-  }).catch(() => {})
+  const tab = activeTab.value
+  const data = { ...tab.apiData, raw_id: tab.rawId, name: tab.editableApi.name, api_id: tab.apiId }
+  return tab.type === 'api_case' ? deleteApiCaseConfirm(data) : deleteApiConfirm(data)
+}
+
+const sendTabRequest = (tab) => {
+  const environment_id = currentEnvId.value || undefined
+  return tab.type === 'api_case'
+    ? testApiCase(projectId.value, tab.apiId, tab.rawId, {
+      request: apiCaseRequestChanges(tab.editableApi, tab._snapshot), environment_id,
+    })
+    : testApiRequest(projectId.value, tab.rawId, { ...apiCaseRequest(tab.editableApi), environment_id })
 }
 
 // 测试接口
 const testApi = async () => {
+  if (testingApi.value) return
   if (!activeTab.value || activeTab.value.isNew) {
     ElMessage.warning('请先保存接口')
     return
   }
   
   const tab = activeTab.value
-  const targetNotice = getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
+  const targetNotice = tab.type === 'api_case' ? null : getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
   if (targetNotice) {
     ElMessage.info(targetNotice)
     return
@@ -1220,17 +1335,7 @@ const testApi = async () => {
 
   testingApi.value = true
   try {
-    const res = await testApiRequest(projectId.value, tab.rawId, {
-      method: tab.editableApi.method,
-      base_url: tab.editableApi.base_url,
-      path: tab.editableApi.path,
-      headers: tab.editableApi.headers,
-      params: tab.editableApi.params,
-      body: tab.editableApi.body,
-      body_type: tab.editableApi.body_type,
-      prefix_url_id: tab.editableApi.prefix_url_id || undefined,
-      environment_id: currentEnvId.value || undefined
-    })
+    const res = await sendTabRequest(tab)
     
     if (res.data?.execution_status === 'not_executed') {
       ElMessage.warning(res.data.error?.message || '未发送：请检查接口请求配置')
@@ -1249,6 +1354,7 @@ const testApi = async () => {
 
 // 新增：发送请求（使用可编辑的数据）
 const sendRequest = async () => {
+  if (testingApi.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
@@ -1260,7 +1366,7 @@ const sendRequest = async () => {
   }
   
   const tab = activeTab.value
-  const targetNotice = getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
+  const targetNotice = tab.type === 'api_case' ? null : getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
   if (targetNotice) {
     ElMessage.info(targetNotice)
     return
@@ -1268,19 +1374,16 @@ const sendRequest = async () => {
 
   testingApi.value = true
   const startTime = Date.now()
+  const sentRequest = {
+    method: tab.editableApi.method,
+    url: (tab.editableApi.base_url || '') + (tab.editableApi.path || ''),
+    headers: cloneApiValue(tab.editableApi.headers || {}),
+    params: cloneApiValue(tab.editableApi.params || {}),
+    body: cloneApiValue(tab.editableApi.body),
+  }
   
   try {
-    const res = await testApiRequest(projectId.value, tab.rawId, {
-      method: tab.editableApi.method,
-      base_url: tab.editableApi.base_url || '',
-      path: tab.editableApi.path || '',
-      headers: tab.editableApi.headers,
-      params: tab.editableApi.params,
-      body: tab.editableApi.body,
-      body_type: tab.editableApi.body_type,
-      prefix_url_id: tab.editableApi.prefix_url_id || undefined,
-      environment_id: currentEnvId.value || undefined
-    })
+    const res = await sendTabRequest(tab)
     
     if (res.data?.execution_status === 'not_executed') {
       ElMessage.warning(res.data.error?.message || '未发送：请检查接口请求配置')
@@ -1291,6 +1394,7 @@ const sendRequest = async () => {
     
     if (res.data && res.data.response) {
       tab.responseData = {
+        responseSnapshot: cloneApiValue(res.data.response),
         statusCode: res.data.response.status_code ?? 0,
         body: res.data.response.body,
         bodyRaw: res.data.response.body_raw || null,
@@ -1299,17 +1403,12 @@ const sendRequest = async () => {
         duration,
         size: res.data.response.size,
         timestamp: new Date().toLocaleString(),
-        requestInfo: res.data.request || {
-          method: tab.editableApi.method,
-          url: (tab.editableApi.base_url || '') + (tab.editableApi.path || ''),
-          headers: tab.editableApi.headers || {},
-          params: tab.editableApi.params || {},
-          body: tab.editableApi.body
-        }
+        requestInfo: res.data.request || sentRequest
       }
     } else if (res.data && res.data.error) {
       // 请求发出但连接失败等错误
       tab.responseData = {
+        responseSnapshot: null,
         statusCode: 0,
         body: res.data.error.message || '请求失败',
         headers: null,
@@ -1327,6 +1426,7 @@ const sendRequest = async () => {
   } catch (error) {
     console.error('请求失败:', error)
     tab.responseData = {
+      responseSnapshot: null,
       statusCode: error.response?.status || 500,
       body: error.message || '请求失败',
       headers: null,
@@ -1334,13 +1434,7 @@ const sendRequest = async () => {
       duration: ((Date.now() - startTime) / 1000).toFixed(2) + 's',
       size: null,
       timestamp: new Date().toLocaleString(),
-      requestInfo: {
-        method: tab.editableApi.method,
-        url: (tab.editableApi.base_url || '') + (tab.editableApi.path || ''),
-        headers: tab.editableApi.headers || {},
-        params: tab.editableApi.params || {},
-        body: tab.editableApi.body || {}
-      }
+      requestInfo: sentRequest
     }
     ElMessage.error('请求失败: ' + (error.message || '未知错误'))
   } finally {
@@ -1373,6 +1467,7 @@ const folderTreeOptions = computed(() => {
 
 // 新增：保存接口修改
 const saveApiChanges = async () => {
+  if (savingApi.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
@@ -1380,11 +1475,13 @@ const saveApiChanges = async () => {
   
   const tab = activeTab.value
   if (!tab.editableApi.name || !tab.editableApi.name.trim()) {
-    ElMessage.warning('请输入接口名称')
+    ElMessage.warning(tab.type === 'api_case' ? '请输入用例名称' : '请输入接口名称')
     return
   }
   
-  if (tab.isNew) {
+  if (tab.type === 'api_case') {
+    await doUpdateApiCase(tab)
+  } else if (tab.isNew) {
     if (tab.folderId) {
       selectedSaveFolderId.value = tab.folderId
       await doCreateApi()
@@ -1431,6 +1528,7 @@ const doCreateApi = async () => {
     // 更新 tab 状态：从新建变为已有
     tab.isNew = false
     tab.rawId = res.data?.id
+    tab.apiId = tab.rawId
     tab.name = tab.editableApi.name
     tab.method = tab.editableApi.method
     
@@ -1438,7 +1536,7 @@ const doCreateApi = async () => {
     
     // 更新 tab 的 apiData 引用
     if (tab.rawId) {
-      const newNode = findNodeById(treeData.value, tab.rawId)
+      const newNode = findNodeById(treeData.value, tab.rawId, tab.type)
       if (newNode) {
         tab.apiData = newNode
         tab.folderId = newNode.folder_id
@@ -1495,7 +1593,7 @@ const doUpdateApi = async () => {
     
     // 更新 apiData 引用
     if (tab.rawId) {
-      const updatedNode = findNodeById(treeData.value, tab.rawId)
+      const updatedNode = findNodeById(treeData.value, tab.rawId, tab.type)
       if (updatedNode) {
         tab.apiData = updatedNode
       }
@@ -1514,17 +1612,91 @@ const doUpdateApi = async () => {
 }
 
 // 辅助函数：在树中查找节点
-const findNodeById = (nodes, id) => {
-  for (const node of nodes) {
-    if (node.type === 'api' && node.raw_id === id) {
-      return node
-    }
-    if (node.children) {
-      const found = findNodeById(node.children, id)
-      if (found) return found
-    }
+const findNodeById = findApiResource
+
+const revealTreeResource = (id, type = 'api') => {
+  const key = apiResourceKey(type, id)
+  const node = treeRef.value?.getNode?.(key)
+  for (let parent = node?.parent; parent; parent = parent.parent) parent.expand?.()
+  if (type === 'api') node?.expand?.()
+  treeRef.value?.setCurrentKey(key)
+}
+
+const showSaveAsCase = () => {
+  const tab = activeTab.value
+  if (tab?.type === 'api_case') return
+  if (!tab || tab.isNew || !tab.rawId) {
+    ElMessage.info('请先按 Ctrl/Cmd+S 保存接口，再保存为用例')
+    return
   }
-  return null
+  saveCaseSourceTabId.value = tab.id
+  saveCaseName.value = `${tab.editableApi.name || '接口'}用例`.slice(0, 200)
+  saveCaseNameError.value = ''
+  saveCaseResponse.value = true
+  saveCaseDialogVisible.value = true
+}
+
+const confirmSaveAsCase = async () => {
+  if (savingCase.value) return
+  const name = saveCaseName.value.trim()
+  if (!name || name.length > 200) {
+    saveCaseNameError.value = !name ? '请输入用例名称' : '用例名称不能超过 200 个字符'
+    return
+  }
+  const tab = saveCaseSourceTab.value
+  if (tab?.type === 'api_case') return
+  if (!tab || tab.isNew) {
+    ElMessage.warning('源接口已关闭，请重新打开后保存为用例')
+    return
+  }
+  const sourceApiId = tab.rawId
+  const payload = apiCasePayload(tab, name, saveCaseResponse.value)
+  savingCase.value = true
+  try {
+    const response = await createApiCase(projectId.value, sourceApiId, payload)
+    const created = response.data
+    saveCaseDialogVisible.value = false
+    await loadTree()
+    const node = findNodeById(treeData.value, created.id, 'api_case') || {
+      ...created, type: 'api_case', id: apiResourceKey('api_case', created.id), raw_id: created.id,
+    }
+    openApiTab(node)
+    await nextTick()
+    revealTreeResource(created.id, 'api_case')
+    ElMessage.success('用例已保存')
+  } catch (error) {
+    console.error('保存接口用例失败:', error)
+  } finally {
+    savingCase.value = false
+  }
+}
+
+const doUpdateApiCase = async (tab) => {
+  const savedEditable = cloneApiValue(tab.editableApi)
+  const payload = {
+    name: savedEditable.name.trim(), description: savedEditable.description || '',
+    status: savedEditable.status ?? 1, request: apiCaseRequestChanges(savedEditable, tab._snapshot),
+  }
+  savingApi.value = true
+  try {
+    const response = await updateApiCase(projectId.value, tab.apiId, tab.rawId, payload)
+    const rebased = rebaseApiCaseAfterSave(tab.editableApi, savedEditable, response.data)
+    if (activeTabId.value === tab.id) detailPanelRef.value?.resetEditors?.()
+    tab.editableApi = rebased.editable
+    tab.name = tab.editableApi.name
+    tab.method = tab.editableApi.method
+    tab.apiData = { ...response.data, type: 'api_case', raw_id: tab.rawId, id: apiResourceKey('api_case', tab.rawId) }
+    if (response.data.folder_id !== undefined) tab.folderId = response.data.folder_id
+    tab._snapshot = rebased.snapshot
+    tab._snapshotFolderId = tab.folderId
+    tab.modified = checkTabModified(tab)
+    await loadTree()
+    ElMessage.success('用例已保存')
+  } catch (error) {
+    console.error('更新接口用例失败:', error)
+  } finally {
+    savingApi.value = false
+  }
 }
 
 // 重新测试
@@ -1572,6 +1744,13 @@ const formatResponseBody = (body) => {
 </script>
 
 <style scoped>
+.save-case-hint {
+  width: 100%;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .project-detail-layout {
   --api-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --api-font-mono: 'SFMono-Regular', Menlo, Consolas, monospace;

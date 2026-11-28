@@ -59,10 +59,33 @@ const LEGACY_API_TEST_TIMEOUT_MS = 330_000
 
 // 测试执行API接口
 export async function testApi(projectId, apiId, data) {
+  return testApiResource(`/projects/${projectId}/apis/${apiId}/test`, data, `api:${projectId}:${apiId}`)
+}
+
+export const getApiCase = (projectId, apiId, caseId) => request({
+  url: `/projects/${projectId}/apis/${apiId}/cases/${caseId}`, method: 'get'
+})
+
+export const createApiCase = (projectId, apiId, data) => request({
+  url: `/projects/${projectId}/apis/${apiId}/cases`, method: 'post', data
+})
+
+export const updateApiCase = (projectId, apiId, caseId, data) => request({
+  url: `/projects/${projectId}/apis/${apiId}/cases/${caseId}`, method: 'put', data
+})
+
+export const deleteApiCase = (projectId, apiId, caseId) => request({
+  url: `/projects/${projectId}/apis/${apiId}/cases/${caseId}`, method: 'delete'
+})
+
+export const testApiCase = (projectId, apiId, caseId, data) => testApiResource(
+  `/projects/${projectId}/apis/${apiId}/cases/${caseId}/test`, data, `api-case:${projectId}:${apiId}:${caseId}`
+)
+
+async function testApiResource(url, data, scope) {
   const capabilities = await getEngineCapabilities()
   if (capabilities.data?.host?.enabled) {
-    const scope = `api:${projectId}:${apiId}`
-    const accepted = await submitManaged(`/projects/${projectId}/apis/${apiId}/test`, data, scope)
+    const accepted = await submitManaged(url, data, scope)
     if (accepted.data?.execution_status === 'not_executed') {
       submissionFor(scope).clear()
       return accepted
@@ -72,7 +95,7 @@ export async function testApi(projectId, apiId, data) {
     return { code: 0, data: legacyApiResponse(response.data) }
   }
   return request({
-    url: `/projects/${projectId}/apis/${apiId}/test`,
+    url,
     method: 'post',
     data,
     timeout: LEGACY_API_TEST_TIMEOUT_MS

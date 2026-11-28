@@ -27,6 +27,10 @@ api_engine：接口测试统一执行引擎。
 
 作者: yandc
 """
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.engine.api_engine.engine import ApiEngine, get_api_engine, reset_api_engine
 
 # 异常
 from app.engine.api_engine.exceptions import (  # noqa: F401
@@ -57,12 +61,20 @@ from app.engine.api_engine.results import (  # noqa: F401
     StepResult,
 )
 
-# 门面（同时触发内置断言/抽取器注册：经由子包 __init__.py 链式 import）
-from app.engine.api_engine.engine import (  # noqa: F401
-    ApiEngine,
-    get_api_engine,
-    reset_api_engine,
-)
+# Spawn workers also import this package to load runtime/DTO/reporter modules.
+# Load the full execution pipeline only when a caller asks for the facade.
+# Its imports still register built-in assertions and extractors before use.
+def __getattr__(name):
+    if name in {"ApiEngine", "get_api_engine", "reset_api_engine"}:
+        from importlib import import_module
+        value = getattr(import_module(".engine", __name__), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 
 __all__ = [
     # 异常

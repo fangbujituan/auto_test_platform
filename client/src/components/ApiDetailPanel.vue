@@ -1,5 +1,42 @@
 <template>
   <div class="api-detail-new">
+    <nav v-if="isCase" class="case-breadcrumb" aria-label="接口用例路径">
+      <ol>
+        <li v-for="item in caseBreadcrumbs" :key="item.id">
+          <span class="case-breadcrumb-label" :title="item.name">{{ item.name }}</span>
+          <el-icon class="case-breadcrumb-separator" aria-hidden="true"><ArrowRight /></el-icon>
+        </li>
+        <li class="case-breadcrumb-current" aria-current="page">
+          <el-icon class="case-breadcrumb-icon" aria-hidden="true"><DocumentChecked /></el-icon>
+          <input
+            v-if="editingCaseName"
+            ref="caseNameInputRef"
+            v-model="editableApi.name"
+            class="case-name-editor"
+            :class="{ 'is-invalid': !editableApi.name?.trim() }"
+            aria-label="用例名称"
+            :aria-invalid="!editableApi.name?.trim()"
+            placeholder="请输入用例名称"
+            title="用例名称必填，修改后按 Ctrl/⌘+S 保存"
+            maxlength="200"
+            required
+            spellcheck="false"
+            @blur="finishCaseNameEdit"
+            @keydown="handleCaseNameKeydown"
+          />
+          <button
+            v-else
+            ref="caseNameButtonRef"
+            type="button"
+            class="case-name-button"
+            aria-label="编辑用例名称"
+            :title="`${editableApi.name}（点击编辑名称）`"
+            @click="startCaseNameEdit"
+          >{{ editableApi.name }}</button>
+        </li>
+      </ol>
+    </nav>
+
     <!-- 请求行：统一容器 -->
     <div class="api-request-bar">
       <div class="url-container">
@@ -56,49 +93,48 @@
       </div>
       <button type="button" class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing" :aria-busy="testing">
         <span class="glass-send-inner">
-          <el-icon v-if="!testing"><VideoPlay /></el-icon>
-          <el-icon v-else class="is-loading-icon"><Loading /></el-icon>
           <span>{{ testing ? '发送中…' : '发送' }}</span>
         </span>
       </button>
-      <el-button class="api-save-btn" size="large" @click="$emit('save')" :loading="saving">
+      <el-button v-if="!isCase" class="api-save-btn" size="large" @click="$emit('save-as-case')" :loading="saving">
         <span class="api-save-inner">
-          <el-icon v-if="!saving"><Select /></el-icon>
-          <span>保存</span>
+          <span>保存为用例</span>
         </span>
       </el-button>
     </div>
 
     <!-- 接口名称 + 目录 + 时间 + 状态 -->
     <div class="api-meta-line">
-      <el-input v-model="editableApi.name" placeholder="请输入接口名称" class="api-name-input" spellcheck="false" />
-      <span class="meta-separator">|</span>
-      <el-tree-select
-        :model-value="folderId"
-        @update:model-value="(val) => $emit('update:folderId', val)"
-        :data="folderOptions"
-        :props="{ label: 'label', children: 'children', value: 'value' }"
-        placeholder="未分类"
-        clearable
-        check-strictly
-        :render-after-expand="false"
-        size="small"
-        class="folder-select"
-        popper-class="folder-select-popper"
-      >
-        <template #prefix>
-          <el-icon><FolderOpened /></el-icon>
-        </template>
-      </el-tree-select>
-      <template v-if="apiData?.created_at">
+      <template v-if="!isCase">
+        <el-input v-model="editableApi.name" placeholder="请输入接口名称" class="api-name-input" spellcheck="false" />
         <span class="meta-separator">|</span>
+        <el-tree-select
+          :model-value="folderId"
+          @update:model-value="(val) => $emit('update:folderId', val)"
+          :data="folderOptions"
+          :props="{ label: 'label', children: 'children', value: 'value' }"
+          placeholder="未分类"
+          clearable
+          check-strictly
+          :render-after-expand="false"
+          size="small"
+          class="folder-select"
+          popper-class="folder-select-popper"
+        >
+          <template #prefix>
+            <el-icon><FolderOpened /></el-icon>
+          </template>
+        </el-tree-select>
+      </template>
+      <template v-if="apiData?.created_at">
+        <span v-if="!isCase" class="meta-separator">|</span>
         <span class="meta-info"><el-icon><Clock /></el-icon>创建 <span class="meta-value">{{ apiData.created_at }}</span></span>
       </template>
       <template v-if="apiData?.updated_at">
-        <span class="meta-separator">|</span>
+        <span v-if="!isCase || apiData?.created_at" class="meta-separator">|</span>
         <span class="meta-info"><el-icon><RefreshRight /></el-icon>修改 <span class="meta-value">{{ apiData.updated_at }}</span></span>
       </template>
-      <span class="meta-separator">|</span>
+      <span v-if="!isCase || apiData?.created_at || apiData?.updated_at" class="meta-separator">|</span>
       <span
         class="status-badge"
         :class="statusConfig.class"
@@ -172,7 +208,7 @@
       <div class="response-content">
         <el-tabs v-model="activeResponseTab" class="response-tabs">
           <el-tab-pane label="Body" name="body">
-            <div v-if="responseData.info?.response || responseData.body !== undefined" class="response-body">
+            <div v-if="responseData.info?.response != null || (responseData.body !== undefined && responseData.body !== null)" class="response-body">
               <response-body-viewer :text="responseBodyText" :json="isJsonResponse" />
             </div>
             <el-empty v-else description="暂无响应数据，点击发送按钮测试接口" :image-size="80" />
@@ -227,8 +263,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import { VideoPlay, Select, FolderOpened, Clock, RefreshRight, ArrowRight, Loading } from '@element-plus/icons-vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { FolderOpened, Clock, RefreshRight, ArrowRight, DocumentChecked } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'
 import JsonEditor from './JsonEditor.vue'
 import { formatResponseBody } from '../utils/responseBody'
@@ -250,13 +286,55 @@ const props = defineProps({
   responseData: { type: Object, required: true },
   testing: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
+  isCase: { type: Boolean, default: false },
+  caseBreadcrumbs: { type: Array, default: () => [] },
   folderId: { type: [Number, String], default: null },
   folderOptions: { type: Array, default: () => [] },
   apiData: { type: Object, default: null },
   prefixUrls: { type: Array, default: () => [] }
 })
 
-defineEmits(['send', 'save', 'update:folderId'])
+defineEmits(['send', 'save-as-case', 'update:folderId'])
+
+const editingCaseName = ref(false)
+const caseNameInputRef = ref(null)
+const caseNameButtonRef = ref(null)
+let caseNameBeforeEdit = ''
+
+const startCaseNameEdit = async () => {
+  caseNameBeforeEdit = props.editableApi.name
+  editingCaseName.value = true
+  await nextTick()
+  caseNameInputRef.value?.focus()
+  caseNameInputRef.value?.select()
+}
+
+const finishCaseNameEdit = () => {
+  const name = props.editableApi.name?.trim()
+  if (!name) return
+  props.editableApi.name = name
+  editingCaseName.value = false
+}
+
+const handleCaseNameKeydown = async (event) => {
+  if (event.isComposing) return
+  const isSaveShortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    props.editableApi.name = caseNameBeforeEdit
+    editingCaseName.value = false
+  } else if (isSaveShortcut || (event.key === 'Enter' && !event.ctrlKey && !event.metaKey)) {
+    if (!isSaveShortcut) event.preventDefault()
+    finishCaseNameEdit()
+  } else {
+    return
+  }
+  // 保存快捷键继续冒泡，由页面统一调用用例更新接口。
+  if (!editingCaseName.value) {
+    await nextTick()
+    caseNameButtonRef.value?.focus()
+  }
+}
 
 const isAbsoluteUrl = computed(() => /^https?:\/\//i.test((props.editableApi.path || '').trim()))
 
@@ -306,7 +384,7 @@ const resolvedBaseUrl = computed(() => {
 })
 
 // 当前接口的标识：组件被销毁重建时随 props 切换；优先用 DB id，新建未保存的没记忆
-const apiKey = computed(() => props.apiData?.id ?? null)
+const apiKey = computed(() => props.apiData?.id == null ? null : `${props.isCase ? 'case' : 'api'}:${props.apiData.id}`)
 
 const activeRequestTab = ref(getRequestTab(apiKey.value))
 const activeResponseTab = ref(getResponseTab(apiKey.value))
@@ -452,6 +530,90 @@ defineExpose({ resetEditors })
   gap: 8px;
   align-items: center;
   flex-shrink: 0;
+}
+
+.case-breadcrumb {
+  flex-shrink: 0;
+  min-width: 0;
+  margin: -4px 0 10px;
+  overflow-x: auto;
+}
+
+.case-breadcrumb ol {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.case-breadcrumb li {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  gap: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.case-breadcrumb-label {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.case-breadcrumb-separator {
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+
+.case-breadcrumb-icon {
+  font-size: 14px;
+}
+
+.case-name-button,
+.case-name-editor {
+  box-sizing: border-box;
+  height: 26px;
+  margin: 0;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font: inherit;
+  line-height: 24px;
+}
+
+.case-name-button {
+  max-width: min(420px, 45vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+  text-align: left;
+}
+
+.case-name-button:hover {
+  background: var(--el-fill-color-light);
+}
+
+.case-name-button:focus-visible {
+  outline: 1px solid var(--el-color-primary);
+}
+
+.case-name-editor {
+  width: clamp(140px, 30vw, 400px);
+  border-color: var(--el-color-primary);
+  background: var(--el-bg-color);
+  outline: none;
+}
+
+.case-name-editor.is-invalid {
+  border-color: var(--el-color-danger);
 }
 
 .url-container {
@@ -1005,10 +1167,6 @@ defineExpose({ resetEditors })
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
-.glass-send-inner .el-icon {
-  font-size: 16px;
-}
-
 /* Hover */
 .glass-send-btn:hover {
   background: linear-gradient(135deg, #53a8ff, #8cc5ff);
@@ -1036,15 +1194,6 @@ defineExpose({ resetEditors })
   opacity: 0.78;
 }
 
-.is-loading-icon {
-  animation: glass-spin 1s linear infinite;
-}
-
-@keyframes glass-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 /* Disabled */
 .glass-send-btn:disabled:not(.is-loading) {
   opacity: 0.5;
@@ -1065,10 +1214,6 @@ defineExpose({ resetEditors })
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.3px;
-}
-
-.api-save-inner .el-icon {
-  font-size: 16px;
 }
 
 .api-save-btn :deep(.el-icon + span) {

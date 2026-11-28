@@ -269,6 +269,7 @@ class FolderTreeView(MethodView):
 
     def _build_api_tree(self, project_id):
         """构建接口目录树（type=api）。"""
+        cases_by_api = {}
 
         def build_tree_node(folder):
             """递归构建包含接口的树节点。"""
@@ -307,11 +308,16 @@ class FolderTreeView(MethodView):
             ).order_by(Api.created_at.desc()).all()
 
             for api in apis:
-                node['children'].append(self._api_to_node(api))
+                node['children'].append(self._api_to_node(api, cases_by_api.get(api.id, [])))
 
             return node
 
         try:
+            from app.models.case import TestCase
+            # Fetch child cases once; serializing them uses their already-loaded API.
+            for case in TestCase.query.filter(TestCase.project_id == project_id, TestCase.api_id.isnot(None)).order_by(
+                    TestCase.created_at.desc(), TestCase.id.desc()).all():
+                cases_by_api.setdefault(case.api_id, []).append(case)
             root_query = _folder_type_filter(
                 ApiFolder.query.filter_by(
                     project_id=project_id, parent_id=None
@@ -340,7 +346,7 @@ class FolderTreeView(MethodView):
                     'project_id': project_id,
                     'parent_id': None,
                     'sort_order': 999,
-                    'children': [self._api_to_node(api) for api in uncategorized_apis]
+                    'children': [self._api_to_node(api, cases_by_api.get(api.id, [])) for api in uncategorized_apis]
                 }
                 tree.append(uncategorized_node)
 
@@ -353,8 +359,14 @@ class FolderTreeView(MethodView):
             }), 500
 
     @staticmethod
-    def _api_to_node(api):
+    def _api_to_node(api, cases=()):
         """API ORM → 树节点字典。"""
+        from app.services.api_cases import serialize_case
+        children = []
+        for case in cases:
+            value = serialize_case(case, api)
+            children.append({**value, **value["request"], "id": f"api_case_{case.id}",
+                             "raw_id": case.id, "type": "api_case", "children": []})
         return {
             'id': f'api_{api.id}',
             'raw_id': api.id,
@@ -370,12 +382,15 @@ class FolderTreeView(MethodView):
             'status': api.status,
             'headers': api.headers or {},
             'params': api.params or {},
-            'body': api.body or {},
+            'body': api.body,
             'body_type': api.body_type or 'json',
-            'response_example': api.response_example or {},
+            'response_example': api.response_example,
+            'assertions': api.assertions or [],
+            'extracts': api.extracts or [],
+            'timeout': api.timeout,
             'created_at': api.created_at.strftime("%Y-%m-%d %H:%M:%S"),
             'updated_at': api.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
-            'children': []
+            'children': children
         }
 
     # ------------------------------------------------------------------

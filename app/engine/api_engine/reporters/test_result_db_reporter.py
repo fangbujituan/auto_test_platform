@@ -38,6 +38,7 @@ class TestResultDbReporter:
     """写 ``test_results`` 表的 Reporter。"""
 
     required = True
+    requires_flask_context = True
 
     def __init__(self) -> None:
         self.result_ids: list[int] = []
@@ -102,6 +103,10 @@ class TestResultDbReporter:
     ) -> None:
         # 不需要更新汇总；test_results 是独立行
         return None
+
+    # Keep the full Reporter protocol while avoiding spawned workers for these
+    # exact no-op implementations. Overridden hooks are intentionally not skipped.
+    _noop_reporter_hooks = (on_collection_started, on_collection_finished)
 
     # ------------------------------------------------------------------
     # 内部工具

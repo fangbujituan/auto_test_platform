@@ -15,6 +15,11 @@ class TestCase(BaseModel):
     name = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text)
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), nullable=False)
+
+    # A derived case owns only its edits; other request fields follow the source API.
+    api_id = db.Column(db.Integer, db.ForeignKey("apis.id", ondelete="RESTRICT"), nullable=True, index=True)
+    request_overrides = db.Column(db.JSON, nullable=True)
+    response_snapshot = db.Column(db.JSON, nullable=True)
     
     # API测试字段
     method = db.Column(db.String(10), default="GET", comment="HTTP method")
@@ -34,6 +39,9 @@ class TestCase(BaseModel):
 
     def to_dict(self):
         """转换为字典。"""
+        if self.api_id is not None:
+            from app.services.api_cases import serialize_case
+            return serialize_case(self)
         return {
             "id": self.id,
             "name": self.name,
