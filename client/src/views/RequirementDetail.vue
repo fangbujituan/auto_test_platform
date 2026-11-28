@@ -7,7 +7,7 @@
         <header class="standalone-header">
           <el-button link @click="goBack"><el-icon><ArrowLeft /></el-icon>返回需求列表</el-button>
           <span v-if="currentDetail" class="requirement-number">{{ currentDetail.req_number }}</span>
-          <h1 v-if="currentDetail" :title="currentDetail.title">{{ currentDetail.title }}</h1>
+          <h1 v-if="currentDetail">{{ currentDetail.title }}</h1>
           <div v-if="currentDetail" class="header-badges">
             <el-tag effect="light">{{ metadata.statuses?.find(item => item.value === currentDetail.status)?.label || currentDetail.status }}</el-tag>
             <el-tag effect="plain" type="info">{{ metadata.priorities?.find(item => item.value === currentDetail.priority)?.label || currentDetail.priority }}</el-tag>

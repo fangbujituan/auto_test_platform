@@ -31,6 +31,7 @@ vi.mock('../components/requirements/RequirementTracking.vue', () => ({ default: 
 import RequirementManagement from '../views/RequirementManagement.vue'
 import RequirementDetail from '../views/RequirementDetail.vue'
 import { authState } from '../stores/auth'
+import { saveRequirementListSession } from './requirementWorkbench'
 
 const apps = []
 const EmptyPage = defineComponent({ render: () => h('main', 'Other page') })
@@ -237,14 +238,53 @@ describe('requirement pages with real Vue Router navigation', () => {
     expect(requestCount()).toBe(0)
   })
 
-  it('returns from standalone detail with filters, page, scroll and focus preserved', async () => {
+  it.each(['table', 'tree'].flatMap(layout => [false, true].map(hasFocusId => ({ layout, hasFocusId }))))(
+    'restores the saved $layout viewport without taking focus on initial entry (focusId: $hasFocusId)',
+    async ({ layout, hasFocusId }) => {
+      const path = `/projects/1/requirements?layout=${layout}`
+      const rows = [{ id: 7, project_id: 1, title: 'Seven', status: 'draft' }]
+      mocks.api.getRequirements.mockResolvedValue({ data: { items: rows, total: 1 } })
+      mocks.api.getRequirementProjection.mockResolvedValue({ data: {
+        items: rows, summary: { total: 1, status_counts: { draft: 1 }, date_range: { start: null, end: null } },
+        snapshot: 'scope', next_cursor: null, complete: true,
+      } })
+      saveRequirementListSession(1, 1, path, { top: 240, left: 24, id: 7, offset: 0, ...(hasFocusId ? { focusId: 7 } : {}) })
+
+      const originalRect = HTMLElement.prototype.getBoundingClientRect
+      const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        if (this.dataset.requirementId === '7') {
+          const scrollTop = this.closest('.el-scrollbar__wrap')?.scrollTop || 0
+          return new DOMRect(0, 240 - scrollTop, 100, 36)
+        }
+        return originalRect.call(this)
+      })
+      const focusedInput = document.createElement('input')
+      document.body.append(focusedInput)
+      focusedInput.focus()
+      try {
+        // A fresh router with existing session storage also models a document reload.
+        const page = await mountRoute(path)
+        await vi.waitFor(() => expect(page.state().tableArea.querySelector('.el-scrollbar__wrap').scrollTop).toBe(240))
+        expect(page.state().tableArea.querySelector('.el-scrollbar__wrap').scrollLeft).toBe(24)
+        expect(document.activeElement).toBe(focusedInput)
+      } finally {
+        geometry.mockRestore()
+        focusedInput.remove()
+      }
+    },
+  )
+
+  it.each(['return action', 'browser back'])('returns from standalone detail with filters, page, scroll and focus preserved via %s', async navigation => {
     mocks.api.getRequirements.mockResolvedValue({data:{items:[{id:7,title:'Seven'}],total:65}})
     const page = await mountRoute('/projects/1/requirements?page=3&statuses=testing&keyword=invoice')
     page.state().tableArea.querySelector('.el-scrollbar__wrap').scrollTop=240
     await page.state().openIndependent(7); await settle()
     expect(page.router.currentRoute.value.name).toBe('RequirementDetail')
     expect(page.router.currentRoute.value.query.returnTo).toContain('page=3')
-    await page.state().goBack(); await settle()
+    if (navigation === 'return action') await page.state().goBack()
+    else page.router.back()
+    await vi.waitFor(() => expect(page.router.currentRoute.value.name).toBe('RequirementManagement'))
+    await settle()
     expect(page.router.currentRoute.value.query).toMatchObject({page:'3',statuses:'testing',keyword:'invoice'})
     await vi.waitFor(() => expect(page.state().tableArea.querySelector('.el-scrollbar__wrap').scrollTop).toBe(240))
     expect(document.activeElement.dataset.requirementId).toBe('7')

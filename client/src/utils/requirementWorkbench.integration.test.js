@@ -40,6 +40,7 @@ function workbench(query = {}) {
   const result = scope.run(() => setupLogic('../views/RequirementManagement.vue', {
     ...stateTools, ...api, createRequirementProjectionLoader, getRequirementProjection:vi.fn(), computed, nextTick, ref, watch, authState,
     useRoute: () => route, useRouter: () => router,
+    defineOptions: vi.fn(),
     onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn(), onMounted: vi.fn(), onBeforeUnmount: vi.fn(),
     ElMessage: { info: vi.fn(), success: vi.fn(), warning: vi.fn() },
     useRequirementConfirm: () => vi.fn(async () => true),

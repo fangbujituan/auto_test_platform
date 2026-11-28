@@ -1,7 +1,7 @@
 <template>
   <el-popover :visible="opened" :width="290" trigger="click" @update:visible="setOpen">
     <template #reference>
-      <button class="cell-value" :disabled="!editable && !multiple" :title="editable ? '点击修改' : multiple ? '查看全部（无编辑权限）' : '无编辑权限'" @click.stop="setOpen(!opened)">
+      <button class="cell-value" :disabled="!editable && !multiple" :title="editable ? '点击修改' : multiple ? '查看全部（无编辑权限）' : '无编辑权限'" @click.stop>
         <span v-if="field === 'status'" :class="['status-chip', 'status-' + row.status]">{{ label(statuses, row.status) }}</span>
         <span v-else-if="field === 'priority'" :class="['priority-chip', 'priority-' + row.priority]">{{ label(priorities, row.priority) }}</span>
         <span v-else-if="field === 'sprint'" class="truncate">{{ row.sprint_name || '未关联' }}</span>
@@ -15,7 +15,7 @@
     <div class="inline-editor" @keydown.esc.stop="setOpen(false)">
       <strong>{{ fieldTitle }}</strong>
       <div class="original">当前值：{{ originalText }}</div>
-      <el-select v-if="editable" v-model="draft" :multiple="multiple" :clearable="optional" filterable :disabled="saving || refreshing" :placeholder="`选择${fieldTitle}`" style="width:100%">
+      <el-select v-if="editable" v-model="draft" :multiple="multiple" :clearable="optional" :teleported="false" filterable :disabled="saving || refreshing" :placeholder="`选择${fieldTitle}`" style="width:100%">
         <el-option v-for="option in options" :key="option.value" :value="option.value" :label="option.label" />
       </el-select>
       <p v-if="error" class="save-error" role="alert">{{ error }}</p>
