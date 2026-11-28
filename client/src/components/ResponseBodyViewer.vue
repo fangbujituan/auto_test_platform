@@ -1,31 +1,20 @@
 <template>
   <section class="response-body-viewer" :aria-label="label">
-    <div class="response-viewer-toolbar">
-      <span class="response-format">{{ json ? 'JSON' : '文本' }}</span>
-      <div class="response-copy-actions">
-        <span
-          v-if="copyFeedback"
-          class="copy-feedback"
-          :class="{ 'is-error': copyFailed }"
-          role="status"
-          aria-live="polite"
-        >{{ copyFeedback }}</span>
-        <button type="button" class="copy-button" :disabled="copying" @click="copyAll">
-          {{ copying ? '复制中…' : '复制' }}
-        </button>
-      </div>
+    <div class="response-code-box">
+      <div ref="editorHost" class="response-editor"></div>
+      <CodeCopyButton class="copy-button" :label="copying ? '复制中…' : `复制${label}`" :disabled="copying" @click="copyAll" />
     </div>
-    <div ref="editorHost" class="response-editor"></div>
+    <div v-if="copyFeedback" class="copy-feedback" :class="{ 'is-error': copyFailed }" role="status" aria-live="polite">{{ copyFeedback }}</div>
   </section>
 </template>
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Compartment, EditorState } from '@codemirror/state'
-import { drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view'
+import { drawSelection, EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, selectAll } from '@codemirror/commands'
-import { json as jsonLanguage } from '@codemirror/lang-json'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import CodeCopyButton from './CodeCopyButton.vue'
+import { codeEditorTheme, jsonEditorExtensions } from '../utils/codeEditorTheme'
 
 const props = defineProps({
   text: { type: String, default: '' },
@@ -45,7 +34,7 @@ let copyGeneration = 0
 let disposed = false
 
 const languageExtensions = isJson => isJson
-  ? [jsonLanguage(), syntaxHighlighting(defaultHighlightStyle)]
+  ? jsonEditorExtensions()
   : []
 
 const contentAttributes = () => EditorView.contentAttributes.of({
@@ -54,22 +43,6 @@ const contentAttributes = () => EditorView.contentAttributes.of({
   'aria-label': props.label,
   'aria-readonly': 'true',
   'aria-multiline': 'true'
-})
-
-const editorTheme = EditorView.theme({
-  '&': { height: '100%', width: '100%', color: '#303133', backgroundColor: 'transparent' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': {
-    overflow: 'auto',
-    fontFamily: "'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace",
-    fontSize: '13px',
-    lineHeight: '20px'
-  },
-  '.cm-content': { padding: '8px 0' },
-  '.cm-line': { padding: '0 10px' },
-  '.cm-gutters': { backgroundColor: 'transparent', color: '#909399', borderRight: '1px solid #ebeef5' },
-  '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px', minWidth: '32px', fontWeight: '400' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: '#d9eaff' }
 })
 
 onMounted(() => {
@@ -86,10 +59,9 @@ onMounted(() => {
           { key: 'Mod-a', run: selectAll, preventDefault: true, stopPropagation: true },
           ...defaultKeymap
         ]),
-        lineNumbers(),
         drawSelection(),
         language.of(languageExtensions(props.json)),
-        editorTheme
+        codeEditorTheme
       ]
     })
   })
@@ -162,40 +134,27 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--el-border-color-light, #e4e7ed);
-  border-radius: 6px;
 }
 
-.response-body-viewer:focus-within {
+.response-code-box {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.response-code-box:focus-within {
   border-color: var(--el-color-primary, #409eff);
 }
 
-.response-viewer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  gap: 12px;
-  min-height: 32px;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
-  font-size: 13px;
-  font-weight: 400;
-}
-
-.response-format {
-  flex-shrink: 0;
-  color: var(--el-text-color-secondary, #909399);
-}
-
-.response-copy-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .copy-feedback {
+  flex-shrink: 0;
+  padding: 5px 2px 0;
   color: var(--el-text-color-regular, #606266);
   font-size: 12px;
   line-height: 18px;
@@ -203,31 +162,6 @@ onBeforeUnmount(() => {
 
 .copy-feedback.is-error {
   color: var(--el-color-danger, #f56c6c);
-}
-
-.copy-button {
-  flex-shrink: 0;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--el-color-primary, #409eff);
-  font: inherit;
-  cursor: pointer;
-}
-
-.copy-button:hover:not(:disabled) {
-  background: var(--el-fill-color-light, #f5f7fa);
-}
-
-.copy-button:focus-visible {
-  outline: 2px solid var(--el-color-primary, #409eff);
-  outline-offset: 1px;
-}
-
-.copy-button:disabled {
-  opacity: 0.6;
-  cursor: wait;
 }
 
 .response-editor {

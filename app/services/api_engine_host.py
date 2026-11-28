@@ -262,7 +262,7 @@ def capabilities():
 
 
 def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=None,
-           source=None, task_id=None, trigger_source="manual"):
+           source=None, task_id=None, trigger_source="manual", _inline_claim=False):
     if not current_app.config.get("API_ENGINE_V2_ENABLED", False):
         raise HostError("engine_disabled", "新执行入口尚未启用", 503)
     if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200:
@@ -302,16 +302,33 @@ def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=No
     if concurrent:
         db.session.rollback()
         return _deduplicate(concurrent, spec_hash), False
+    if _inline_claim:
+        # A live request snapshot cannot be recovered from redacted durable
+        # results. Reserve ownership with submission so a worker cannot win it.
+        limit = int(current_app.config.get("API_ENGINE_CONCURRENCY", 2))
+        changed = ApiEngineHostState.query.filter_by(domain=domain).filter(ApiEngineHostState.running < limit).update(
+            {"running": ApiEngineHostState.running + 1}, synchronize_session=False)
+        if not changed:
+            db.session.rollback()
+            raise HostError("concurrency_exceeded", "执行并发已满，本次请求未执行，请稍后重试", 429)
     record = ApiEngineRun(run_id=str(uuid4()), domain=domain, project_id=project_id, actor_key=actor_key,
                           idempotency_hash=key_hash, spec_hash=spec_hash,
                           idempotency_expires_at=utcnow() + timedelta(seconds=int(current_app.config.get("API_ENGINE_IDEMPOTENCY_SECONDS", 86400))),
                           input_ciphertext=cipher.encrypt(_canonical(envelope)).decode(),
                           effective_mode=envelope["payload"].get("mode", "verify"), source=source or {},
                           task_id=task_id, trigger_source=trigger_source)
+    if _inline_claim:
+        started = utcnow()
+        record.state, record.worker_token, record.started_at = "running", uuid4().hex, started
+        record.lease_expires_at = started + timedelta(seconds=_lease_seconds())
+        record.deadline_at = started + timedelta(seconds=float(current_app.config.get("API_ENGINE_MAX_TIMEOUT", 300)))
+        record.version = 2
     db.session.add(record)
     if task_id is not None:
         from app.models.automation import TaskExecution
-        legacy = TaskExecution(task_id=task_id, status="pending", trigger_source=trigger_source)
+        legacy = TaskExecution(task_id=task_id, status="running" if _inline_claim else "pending",
+                               trigger_source=trigger_source,
+                               started_at=record.started_at if _inline_claim else None)
         db.session.add(legacy)
         db.session.flush()
         record.legacy_execution_id = legacy.id
@@ -573,7 +590,7 @@ def _run_snapshot(record):
     return {column.name: deepcopy(getattr(record, column.name)) for column in ApiEngineRun.__table__.columns}
 
 
-def run_claimed(run_id, token):
+def run_claimed(run_id, token, *, capture_request=False):
     from app.engine.api_engine.runtime import RunControl, OwnershipLost, RunCancelled, RunDeadlineExceeded
     from app.engine.api_engine.exceptions import InvalidRequestSpecError
     record = get_run(run_id)
@@ -610,9 +627,15 @@ def run_claimed(run_id, token):
 
     control.probe = bounded_probe
     ctx = context_for(envelope, run_id)
+    request_snapshot = None
     try:
         result = engine_factory().run(envelope["payload"], context=ctx, control=control,
                                       reporters=[DbRunReporter(run_id, token)])
+        if capture_request:
+            steps = getattr(result, "steps", None) or []
+            request_record = getattr(steps[0], "request", None) if steps else None
+            if request_record is not None:
+                request_snapshot = request_record.to_snapshot()
         value = result.to_dict()
     except OwnershipLost:
         return ApiEngineRun(**snapshot)
@@ -626,7 +649,12 @@ def run_claimed(run_id, token):
     except Exception as exc:
         value = {"_host_failure": {"lifecycle": "interrupted", "reason": "engine_error",
                                     "overrides": {"verdict": "error", "error_type": type(exc).__name__}}}
-    return finish(run_id, token, ctx.redactor.sanitize(value), control=control, fallback=snapshot)
+    finished = finish(run_id, token, ctx.redactor.sanitize(value), control=control, fallback=snapshot)
+    if capture_request:
+        # finish returns a detached object. Neither table snapshots nor public
+        # status serializers enumerate this response-local, non-column value.
+        finished._request_snapshot = request_snapshot
+    return finished
 
 
 def finish(run_id, token, value, *, control=None, fallback=None):
@@ -738,10 +766,19 @@ def _project_legacy(record):
             step.legacy_result_id = legacy.id
 
 
-def run_sync(payload, **kwargs):
-    record, created = submit(payload, **kwargs)
+def run_sync(payload, *, capture_request=False, **kwargs):
+    if capture_request:
+        # Recovery commits on its own; never run it inside submission's atomic
+        # capacity/ownership transaction.
+        recover_expired()
+    record, created = submit(payload, _inline_claim=capture_request, **kwargs)
     run_id = record.run_id
-    if record.state == "queued":
+    if capture_request:
+        if created:
+            return run_claimed(run_id, record.worker_token, capture_request=True), created
+        # A reused idempotency key is observation only. Never re-execute an
+        # existing queued/running/finished operation to reconstruct raw evidence.
+    elif record.state == "queued":
         claimed = claim_next(run_id)
         if claimed:
             return run_claimed(*claimed), created

@@ -333,19 +333,25 @@ class ApiTestView(MethodView):
             id=api_id, project_id=project_id
         ).first_or_404()
         data = request.get_json() or {}
+        capture_request = _request_snapshot_requested(data)
 
         try:
             actor = host.require_project_access(project_id, execute=True)
             if current_app.config.get("API_ENGINE_V2_ENABLED", False):
                 payload = host.payload_for_apis([api_id], project_id, mode=data.get("mode", "debug"),
                                                overrides={api_id: _extract_overrides(data)})
-                operation = host.submit if data.get("execution_version") == "2.0" else host.run_sync
+                asynchronous = data.get("execution_version") == "2.0" and not capture_request
+                operation = host.submit if asynchronous else host.run_sync
                 record, created = operation(payload, project_id=project_id, actor_key=actor,
                     environment_id=data.get("environment_id"), source={"type": "api", "id": api_id},
-                    idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or (None if data.get("execution_version") == "2.0" else uuid4().hex))
-                if data.get("execution_version") == "2.0" or record.state in host.ACTIVE:
-                    return jsonify({"code": 0, "data": record.to_dict(include_result=True)}), 202 if record.state in host.ACTIVE else 200
-                return jsonify({"code": 0, "data": _managed_to_legacy_response(record)})
+                    idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or (None if asynchronous else uuid4().hex),
+                    **({"capture_request": True} if capture_request else {}))
+                if asynchronous or record.state in host.ACTIVE:
+                    result = record.to_dict(include_result=True)
+                    if capture_request:
+                        result.update(_request_snapshot_fields(getattr(record, "_request_snapshot", None)))
+                    return jsonify({"code": 0, "data": result}), 202 if record.state in host.ACTIVE else 200
+                return jsonify({"code": 0, "data": _managed_to_legacy_response(record, include_request_snapshot=capture_request)})
             engine = get_api_engine()
             step = engine.run_single_api(
                 api_id=api_id,
@@ -353,19 +359,19 @@ class ApiTestView(MethodView):
                 environment_id=data.get('environment_id'),
                 overrides=_extract_overrides(data),
             )
-            return jsonify({"code": 0, "data": _step_to_legacy_response(step)})
+            return jsonify({"code": 0, "data": _step_to_legacy_response(step, include_request_snapshot=capture_request)})
 
         except host.HostError as exc:
             errors = exc.details.get("errors", [])
             if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
                     and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
-                return _missing_api_target_response(errors[0])
+                return _missing_api_target_response(errors[0], include_request_snapshot=capture_request)
             raise
         except LoaderError as exc:
             return jsonify({"code": 1, "message": exc.message}), 404
         except InvalidRequestSpecError as exc:
             if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
-                return _missing_api_target_response(exc.details)
+                return _missing_api_target_response(exc.details, include_request_snapshot=capture_request)
             return jsonify({
                 "code": 1,
                 "message": f"接口配置非法: {exc.message}",
@@ -396,7 +402,20 @@ _OVERRIDE_FIELDS = (
 )
 
 
-def _missing_api_target_response(details):
+def _request_snapshot_requested(data):
+    if not isinstance(data, dict):
+        raise host.HostError("invalid_request", "请求体必须是 JSON 对象")
+    enabled = data.get("include_request_snapshot", False)
+    if not isinstance(enabled, bool):
+        raise host.HostError("invalid_request_snapshot", "include_request_snapshot 必须为布尔值")
+    return enabled
+
+
+def _request_snapshot_fields(snapshot):
+    return {"request_snapshot": snapshot, "request_snapshot_available": snapshot is not None}
+
+
+def _missing_api_target_response(details, *, include_request_snapshot=False):
     """A debug operation completed without sending a request; it did not pass."""
     return jsonify({"code": 0, "data": {
         "execution_status": "not_executed", "success": False, "passed": False,
@@ -408,6 +427,7 @@ def _missing_api_target_response(details):
             "message": "未发送：请填写基础 URL，或选择已配置前置 URL 的环境。",
             "details": {key: details[key] for key in ("code", "phase", "field_path") if key in details},
         },
+        **(_request_snapshot_fields(None) if include_request_snapshot else {}),
     }})
 
 
@@ -420,7 +440,7 @@ def _extract_overrides(data: dict) -> dict:
     return overrides
 
 
-def _step_to_legacy_response(step: StepResult) -> dict:
+def _step_to_legacy_response(step: StepResult, *, include_request_snapshot=False) -> dict:
     """把 ``StepResult`` 翻译成老路由 ``ApiTestView.post`` 的响应字段。
 
     保证字段名/类型完全一致：``success / request / response / error / duration / timestamp``，
@@ -459,14 +479,16 @@ def _step_to_legacy_response(step: StepResult) -> dict:
         "extracts": snapshot["extracts"],
         "warnings": snapshot["warnings"],
     }
+    if include_request_snapshot:
+        legacy.update(_request_snapshot_fields(step.request.to_snapshot() if step.request else None))
     return legacy
 
 
-def _managed_to_legacy_response(record):
+def _managed_to_legacy_response(record, *, include_request_snapshot=False):
     result = record.to_dict(include_result=True)["result"] or {}
     steps = result.get("steps", [])
     step = steps[0] if steps else {}
-    return {"success": step.get("response") is not None, "request": step.get("request"),
+    value = {"success": step.get("response") is not None, "request": step.get("request"),
             "response": step.get("response"), "error": {"type": step.get("error_type"), "message": step.get("error")} if step.get("error") else None,
             "duration": step.get("duration"), "timestamp": step.get("started_at"),
             "passed": step.get("status") == "passed", "assertions": step.get("assertions", []),
@@ -474,6 +496,9 @@ def _managed_to_legacy_response(record):
             "lifecycle": result.get("lifecycle"), "verdict": result.get("verdict"),
             "report_status": result.get("report_status"), "gate": result.get("gate"),
             "effective_mode": record.effective_mode}
+    if include_request_snapshot:
+        value.update(_request_snapshot_fields(getattr(record, "_request_snapshot", None)))
+    return value
 
 
 def _derived_case(project_id, api_id, case_id):
@@ -544,6 +569,7 @@ class ApiCaseTestView(MethodView):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             raise host.HostError("invalid_case", "请求体必须是 JSON 对象")
+        capture_request = _request_snapshot_requested(data)
         actor = host.require_project_access(project_id, execute=True)
         validate_project_reference(Environment, data.get("environment_id"), project_id)
         overrides = validate_request(data.get("request", {}), project_id)
@@ -553,28 +579,32 @@ class ApiCaseTestView(MethodView):
             payload = {"schema_version": "2.0", "name": case.name,
                        "mode": data.get("mode", "debug"), "requests": [spec.to_dict()]}
             if current_app.config.get("API_ENGINE_V2_ENABLED", False):
-                operation = host.submit if data.get("execution_version") == "2.0" else host.run_sync
+                asynchronous = data.get("execution_version") == "2.0" and not capture_request
+                operation = host.submit if asynchronous else host.run_sync
                 record, _ = operation(payload, project_id=project_id, actor_key=actor,
                     environment_id=data.get("environment_id"), source={"type": "test_cases", "id": case.id},
                     idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or
-                    (None if data.get("execution_version") == "2.0" else uuid4().hex))
-                if data.get("execution_version") == "2.0" or record.state in host.ACTIVE:
-                    return jsonify({"code": 0, "data": record.to_dict(include_result=True)}), 202 if record.state in host.ACTIVE else 200
-                return jsonify({"code": 0, "data": _managed_to_legacy_response(record)})
+                    (None if asynchronous else uuid4().hex), **({"capture_request": True} if capture_request else {}))
+                if asynchronous or record.state in host.ACTIVE:
+                    result = record.to_dict(include_result=True)
+                    if capture_request:
+                        result.update(_request_snapshot_fields(getattr(record, "_request_snapshot", None)))
+                    return jsonify({"code": 0, "data": result}), 202 if record.state in host.ACTIVE else 200
+                return jsonify({"code": 0, "data": _managed_to_legacy_response(record, include_request_snapshot=capture_request)})
             step = get_api_engine().run_case_request(case=case, overrides=overrides,
                                                     environment_id=data.get("environment_id"))
-            return jsonify({"code": 0, "data": _step_to_legacy_response(step)})
+            return jsonify({"code": 0, "data": _step_to_legacy_response(step, include_request_snapshot=capture_request)})
         except host.HostError as exc:
             errors = exc.details.get("errors", [])
             if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
                     and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
-                return _missing_api_target_response(errors[0])
+                return _missing_api_target_response(errors[0], include_request_snapshot=capture_request)
             raise
         except LoaderError as exc:
             raise host.HostError("case_not_found", exc.message, 404) from exc
         except InvalidRequestSpecError as exc:
             if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
-                return _missing_api_target_response(exc.details)
+                return _missing_api_target_response(exc.details, include_request_snapshot=capture_request)
             raise host.HostError("invalid_spec", exc.message, 400, exc.details) from exc
         except ApiEngineError as exc:
             raise host.HostError("engine_error", exc.message, 500, exc.details) from exc

@@ -6,6 +6,7 @@ import pytest
 
 from app.services.request_factory import RequestFactory, get_request_factory
 from app.engine.api_engine.http.client import HttpClient
+from app.engine.api_engine.results import RequestRecord
 from app.engine.api_engine.runtime import RunControl
 from app.engine.api_engine.security import TargetPolicy
 from app.engine.api_engine.specs import RequestSpec
@@ -34,6 +35,63 @@ class FakeSession(requests.Session):
     def close(self):
         self.did_close = True
         super().close()
+
+
+class ConnectionFailureSession(FakeSession):
+    def send(self, prepared, **kwargs):
+        self.calls.append({'url': prepared.url})
+        raise requests.exceptions.ConnectionError('Synthetic connection failure')
+
+
+def fail_response_read(**kwargs):
+    raise requests.exceptions.ChunkedEncodingError('Synthetic response read failure')
+
+
+class ResponseReadFailureSession(FakeSession):
+    def send(self, prepared, **kwargs):
+        response = super().send(prepared, **kwargs)
+        response.iter_content = fail_response_read
+        return response
+
+
+@pytest.mark.parametrize('session_type,includes_params,error_type', [
+    (FakeSession, True, None),
+    (ConnectionFailureSession, True, 'ConnectionError'),
+    (ResponseReadFailureSession, True, 'ChunkedEncodingError'),
+])
+def test_request_url_marks_query_encoding_at_the_recorded_transport_stage(session_type, includes_params, error_type):
+    original_url = 'https://example.test/search?existing=1'
+    encoded_url = original_url + '&q=%E4%B8%AD%E6%96%87+%2B&tag=a&tag=b'
+    params = {'q': '中文 +', 'tag': ['a', 'b']}
+    session = session_type()
+    client = HttpClient(factory=RequestFactory(session=session))
+    try:
+        request, response, error, actual_error_type = client.send(
+            RequestSpec('query metadata', 'GET', original_url, params=params))
+        assert session.calls[0]['url'] == encoded_url
+        assert request.url_includes_params is includes_params
+        assert request.url == (encoded_url if includes_params else original_url)
+        assert request.params == params
+        assert request.to_dict()['url_includes_params'] is includes_params
+        assert actual_error_type == error_type
+        assert (response is not None) is (error_type is None)
+        assert (error is None) is (error_type is None)
+    finally:
+        client.close()
+    assert session.did_close
+
+
+@pytest.mark.parametrize('recorded', [{}, {
+    'url': 'https://example.test/search?q=already-present',
+    'params': {'q': 'already-present'}, 'body_bytes': b'',
+}])
+def test_legacy_transport_query_encoding_remains_unknown(recorded):
+    rendered = RequestSpec('legacy', 'GET', 'https://example.test/search')
+    request = HttpClient._build_request_record(rendered, {'request': recorded})
+    assert request.url_includes_params is None
+    assert request.to_dict()['url_includes_params'] is None
+    positional = RequestRecord('GET', rendered.url, {}, {}, None, 'raw', False, None)
+    assert positional.url_includes_params is None and positional.body_provided is False
 
 
 @pytest.mark.parametrize('value,expected', [(False, b'false'), (0, b'0'), ('', b'""'),
@@ -122,6 +180,9 @@ def test_origin_policy_rejects_before_dispatch():
     result = RequestFactory(session=session).execute('GET', 'https://other.test/',
                                 target_policy=TargetPolicy(['https://example.test']))
     assert result['error']['type'] == 'PermissionError' and not session.calls
+    assert result['request']['url_includes_params'] is False
+    assert HttpClient._build_request_record(
+        RequestSpec('rejected', 'GET', 'https://other.test/'), result).to_snapshot() is None
 
 
 def test_same_origin_redirect_cannot_introduce_url_credentials():
@@ -136,6 +197,7 @@ def test_managed_http_transfers_cookie_state_without_shared_session():
     first, _, error, _ = client.send(RequestSpec('one', 'GET', 'https://example.test'), control=control)
     second, _, second_error, _ = client.send(RequestSpec('two', 'GET', 'https://example.test'), control=control)
     assert error is None and second_error is None
+    assert first.url_includes_params is True and second.url_includes_params is True
     assert not first.headers.get('Cookie') and second.headers['Cookie'] == 'session=run-cookie'
     assert not client.clone()._default_factory.session.cookies
     assert client._default_factory.session.did_close is False

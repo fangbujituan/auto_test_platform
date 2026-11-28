@@ -109,7 +109,7 @@ class HttpClient:
     @staticmethod
     def _build_request_record(rendered, raw):
         req = raw.get("request") or {}
-        optional = {key: req.get(key) for key in ("body_bytes", "body_provided")
+        optional = {key: req.get(key) for key in ("body_bytes", "body_provided", "url_includes_params")
                     if key in {field.name for field in fields(RequestRecord)}}
         return RequestRecord(method=req.get("method", rendered.method.upper()),
                              url=req.get("url", rendered.url),

@@ -155,3 +155,237 @@ describe('API engine submissions and queries', () => {
     vi.useRealTimers()
   })
 })
+
+describe('opt-in synchronous request snapshots', () => {
+  const options = { includeRequestSnapshot: true }
+  const storageKey = 'api-engine-submission:1:api:1:140'
+  const completedRun = () => ({ code: 0, data: { run_id: 'existing-run', state: 'finished', result: {
+    lifecycle: 'finished', gate: 'blocked', verdict: 'unverified', steps: [{ status: 'unverified',
+      request: { method: 'GET', url: 'https://example.test/orders', headers: { Authorization: '<redacted>' } },
+      response: { status_code: 200, body: false }
+    }]
+  } } })
+  const snapshotResponse = () => ({ code: 0, data: {
+    success: true, run_id: 'sync-run', lifecycle: 'finished', response: { status_code: 200, body: false },
+    request_snapshot: { method: 'POST', url: 'https://example.test/orders',
+      headers: { Authorization: 'Bearer executed-test-token' }, body: false, body_bytes: 'false' },
+    request_snapshot_available: true
+  } })
+
+  it.each([
+    { name: 'managed API', managed: true, isCase: false },
+    { name: 'managed case', managed: true, isCase: true },
+    { name: 'legacy API', managed: false, isCase: false },
+    { name: 'legacy case', managed: false, isCase: true }
+  ])('keeps the $name synchronous response intact without querying away its snapshot', async ({ managed, isCase }) => {
+    const data = { request: { method: 'POST', headers: { Authorization: 'Bearer draft-test-token' }, body: false },
+      environment_id: 3, execution_version: '2.0' }
+    const originalData = structuredClone(data)
+    const result = snapshotResponse()
+    const key = isCase ? 'api-engine-submission:1:api-case:1:140:7' : storageKey
+    request.mockResolvedValueOnce({ data: { host: { enabled: managed } } })
+    request.mockImplementationOnce(async config => {
+      if (managed) {
+        expect(JSON.parse(sessionStorage.getItem(key))).toEqual({ idempotency_key: config.headers['Idempotency-Key'] })
+      } else {
+        expect(config).not.toHaveProperty('headers')
+        expect(sessionStorage.getItem(key)).toBeNull()
+      }
+      return result
+    })
+
+    const response = isCase
+      ? await testApiCase(1, 140, 7, data, options)
+      : await testApi(1, 140, data, options)
+
+    expect(response).toBe(result)
+    expect(response.data.request_snapshot.headers.Authorization).toBe('Bearer executed-test-token')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][0]).toMatchObject({
+      url: isCase ? '/projects/1/apis/140/cases/7/test' : '/projects/1/apis/140/test', method: 'post',
+      data: { request: data.request, environment_id: 3, include_request_snapshot: true }, timeout: 330_000
+    })
+    expect(request.mock.calls[1][0].data).not.toHaveProperty('execution_version')
+    expect(request.mock.calls[0][0]).not.toHaveProperty('timeout')
+    expect(data).toEqual(originalData)
+    expect(sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it.each([false, true])('keeps explicit opt-out on the existing path (managed: %s)', async managed => {
+    request.mockResolvedValueOnce({ data: { host: { enabled: managed } } })
+    request.mockResolvedValueOnce(managed ? { data: { run_id: 'existing-run', state: 'queued' } } : { code: 0, data: {} })
+    if (managed) request.mockResolvedValueOnce(completedRun())
+    await testApi(1, 140, { method: 'GET' }, { includeRequestSnapshot: false })
+    const config = request.mock.calls[1][0]
+    expect(config.data).not.toHaveProperty('include_request_snapshot')
+    if (managed) {
+      expect(config.data.execution_version).toBe('2.0')
+      expect(config).not.toHaveProperty('timeout')
+    } else {
+      expect(config.timeout).toBe(330_000)
+    }
+  })
+
+  it.each([400, 401, 403, 404, 422, 429])('clears a definitely rejected HTTP %s submission before a corrected retry', async status => {
+    const rejection = Object.assign(new Error('submission rejected'), { response: { status } })
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockRejectedValueOnce(rejection)
+
+    await expect(testApi(1, 140, { method: 'POST' }, options)).rejects.toBe(rejection)
+    const oldKey = request.mock.calls[1][0].headers['Idempotency-Key']
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(snapshotResponse())
+    await testApi(1, 140, { method: 'POST', path: '/corrected' }, options)
+    expect(request.mock.calls[3][0].headers['Idempotency-Key']).not.toBe(oldKey)
+  })
+
+  it.each([
+    { name: 'network failure', error: new Error('connection lost') },
+    { name: 'client timeout', error: Object.assign(new Error('request timed out'), { code: 'ECONNABORTED' }) },
+    { name: 'HTTP 503', error: Object.assign(new Error('upstream unavailable'), { response: { status: 503 } }) },
+    { name: 'HTTP 409', error: Object.assign(new Error('idempotency conflict'), { response: { status: 409 } }) }
+  ])('retains only the idempotency key after $name and does not retry automatically', async ({ error }) => {
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockRejectedValueOnce(error)
+
+    await expect(testApi(1, 140, { headers: { Authorization: 'Bearer draft-test-token' } }, options)).rejects.toBe(error)
+    const originalKey = request.mock.calls[1][0].headers['Idempotency-Key']
+    expect(JSON.parse(sessionStorage.getItem(storageKey))).toEqual({ idempotency_key: originalKey })
+    expect(request).toHaveBeenCalledTimes(2)
+
+    const result = { ...snapshotResponse(), data: { ...snapshotResponse().data,
+      request_snapshot: null, request_snapshot_available: false } }
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(result)
+    expect(await testApi(1, 140, {}, options)).toBe(result)
+    expect(request.mock.calls[3][0].headers['Idempotency-Key']).toBe(originalKey)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('shows an existing terminal run once without resubmitting it, then permits a new deliberate run', async () => {
+    sessionStorage.setItem(storageKey, JSON.stringify({ idempotency_key: 'original-key', run_id: 'existing-run' }))
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(completedRun())
+
+    const response = await testApi(1, 140, {}, options)
+
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][0]).toEqual({ url: '/api-engine/runs/existing-run/result', method: 'get' })
+    expect(response.data).toMatchObject({ run_id: 'existing-run', response: { status_code: 200, body: false },
+      request_snapshot: null, request_snapshot_available: false })
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(snapshotResponse())
+    await testApi(1, 140, {}, options)
+    expect(request.mock.calls[3][0].method).toBe('post')
+    expect(request.mock.calls[3][0].headers['Idempotency-Key']).not.toBe('original-key')
+  })
+
+  it('only polls a previously accepted active run and marks its persisted result as missing a snapshot', async () => {
+    sessionStorage.setItem(storageKey, JSON.stringify({ idempotency_key: 'original-key', run_id: 'existing-run' }))
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'existing-run', state: 'running' } })
+    request.mockResolvedValueOnce(completedRun())
+
+    const response = await testApi(1, 140, {}, options)
+
+    expect(request).toHaveBeenCalledTimes(3)
+    for (const [config] of request.mock.calls) {
+      expect(config.method).toBe('get')
+      expect(config).not.toHaveProperty('timeout')
+    }
+    expect(response.data.request_snapshot).toBeNull()
+    expect(response.data.request_snapshot_available).toBe(false)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('queries an existing accepted run even if managed execution has since been disabled', async () => {
+    sessionStorage.setItem(storageKey, JSON.stringify({ idempotency_key: 'original-key', run_id: 'existing-run' }))
+    request.mockResolvedValueOnce({ data: { host: { enabled: false } } })
+    request.mockResolvedValueOnce(completedRun())
+
+    const response = await testApi(1, 140, {}, options)
+
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][0]).toEqual({ url: '/api-engine/runs/existing-run/result', method: 'get' })
+    expect(response.data.request_snapshot_available).toBe(false)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('preserves an unresolved managed submission instead of replaying it through disabled-host legacy execution', async () => {
+    sessionStorage.setItem(storageKey, JSON.stringify({ idempotency_key: 'original-key' }))
+    request.mockResolvedValueOnce({ data: { host: { enabled: false } } })
+
+    await expect(testApi(1, 140, {}, options)).rejects.toThrow('存在待确认的执行，请先在执行历史确认结果')
+
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(sessionStorage.getItem(storageKey))).toEqual({ idempotency_key: 'original-key' })
+  })
+
+  it.each(['state', 'lifecycle'])('polls an active synchronous response described by %s without submitting twice', async stateField => {
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'existing-run', [stateField]: 'running' } })
+    request.mockImplementationOnce(async () => {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey))
+      expect(saved).toEqual({ idempotency_key: request.mock.calls[1][0].headers['Idempotency-Key'], run_id: 'existing-run' })
+      return completedRun()
+    })
+
+    const response = await testApi(1, 140, {}, options)
+
+    expect(request.mock.calls.filter(([config]) => config.method === 'post')).toHaveLength(1)
+    expect(response.data).toMatchObject({ request_snapshot: null, request_snapshot_available: false })
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it.each([true, false])('retains the synchronous POST snapshot after waiting for finish confirmation only when available=%s', async available => {
+    const accepted = snapshotResponse()
+    Object.assign(accepted.data, { run_id: 'existing-run', state: 'running', lifecycle: 'running',
+      request_snapshot_available: available })
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(accepted)
+    request.mockImplementationOnce(async () => {
+      expect(JSON.parse(sessionStorage.getItem(storageKey))).toEqual({
+        idempotency_key: request.mock.calls[1][0].headers['Idempotency-Key'], run_id: 'existing-run'
+      })
+      return completedRun()
+    })
+
+    const response = await testApi(1, 140, {}, options)
+
+    expect(response.data.request_snapshot).toBe(available ? accepted.data.request_snapshot : null)
+    expect(response.data.request_snapshot_available).toBe(available)
+    expect(response.data.response).toEqual({ status_code: 200, body: false })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request.mock.calls.filter(([config]) => config.method === 'post')).toHaveLength(1)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('retains an accepted run when polling is rejected and resumes with a query on the next click', async () => {
+    const denied = Object.assign(new Error('result not found'), { response: { status: 404 } })
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'existing-run', state: 'running' } })
+    request.mockRejectedValueOnce(denied)
+
+    await expect(testApi(1, 140, {}, options)).rejects.toBe(denied)
+    expect(JSON.parse(sessionStorage.getItem(storageKey)).run_id).toBe('existing-run')
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(completedRun())
+    await testApi(1, 140, {}, options)
+
+    expect(request.mock.calls.filter(([config]) => config.method === 'post')).toHaveLength(1)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+
+  it('clears a synchronous not-executed result without polling', async () => {
+    const result = { code: 0, data: { execution_status: 'not_executed', success: false,
+      request_snapshot: null, request_snapshot_available: false } }
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(result)
+    expect(await testApi(1, 140, {}, options)).toBe(result)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(sessionStorage.getItem(storageKey)).toBeNull()
+  })
+})

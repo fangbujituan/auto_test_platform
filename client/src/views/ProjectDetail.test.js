@@ -187,7 +187,7 @@ describe('saving API request variants as independent cases', () => {
     expect(mocks.api.updateApiCase.mock.calls[0][3]).not.toHaveProperty('save_response')
     expect(mocks.api.updateApi).not.toHaveBeenCalled()
     await page.click('[data-send]')
-    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, expect.objectContaining({ request: {} }))
+    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, expect.objectContaining({ request: {} }), { includeRequestSnapshot: true })
     expect(mocks.api.testApi).not.toHaveBeenCalled()
     await page.click('[data-tab="api_1"]')
     expect(mocks.setCurrentKey).toHaveBeenLastCalledWith('api_1')
@@ -356,11 +356,14 @@ describe('saving API request variants as independent cases', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, cancelable: true })); await settle()
     expect(mocks.api.testApi).toHaveBeenCalledTimes(1)
     expect(mocks.api.testApiCase).not.toHaveBeenCalled()
-    pending.resolve({ data: { response: { status_code: 200, body: null } } }); await sending; await settle()
+    pending.resolve({ data: { response: { status_code: 200, body: null }, request_snapshot_available: true,
+      request_snapshot: { method: 'POST', url: 'https://example.test/users', body: false, body_type: 'json' },
+    } }); await sending; await settle()
     expect(page.state().activeTab).toBe(apiCase)
     expect(apiCase.responseData.responseSnapshot).toBeNull()
     expect(source.responseData.responseSnapshot).toEqual({ status_code: 200, body: null })
     expect(source.responseData.requestInfo.body).toBe(false)
+    expect(source.responseData.requestInfo.body_type).toBe('json')
     expect(source.editableApi.body).toEqual({ afterSend: true })
   })
 
@@ -370,11 +373,63 @@ describe('saving API request variants as independent cases', () => {
     const page = await mountPage()
     await page.click('[data-node="api_case_1"]')
     await page.click('[data-send]')
-    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, { request: {}, environment_id: undefined })
+    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, { request: {}, environment_id: undefined }, { includeRequestSnapshot: true })
     expect(mocks.message.info).not.toHaveBeenCalled()
     page.state().activeTab.editableApi.params = { page: 2 }
     await page.click('[data-send]')
     expect(mocks.api.testApiCase.mock.calls[1][3]).toEqual({ request: { params: { page: 2 } }, environment_id: undefined })
     expect(mocks.api.testApi).not.toHaveBeenCalled()
+  })
+
+  it.each(['api', 'api_case'])('uses the actual server request snapshot for %s without restoring values from the editor', async type => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const tab = page.state().activeTab
+    tab.editableApi.path = '/draft'
+    tab.editableApi.headers = { Authorization: 'Bearer editor-value' }
+    const snapshot = { method: 'POST', url: 'https://resolved.example.test/users?q=encoded',
+      params: { q: 'encoded' }, headers: { Authorization: 'Bearer actual-test-value', Cookie: 'actual-session=test-only' },
+      body: { password: 'actual-test-password' }, body_type: 'json', body_bytes: '{"password":"actual-test-password"}',
+      body_provided: true, url_includes_params: true }
+    const method = type === 'api' ? mocks.api.testApi : mocks.api.testApiCase
+    method.mockResolvedValue({ data: { response: { status_code: 200, body: {} },
+      request: { ...snapshot, headers: { Authorization: '<redacted>' }, body: { password: '<redacted>' } },
+      request_snapshot: snapshot, request_snapshot_available: true,
+    } })
+    await page.state().sendRequest(); await settle()
+    tab.editableApi.headers.Authorization = 'Bearer edited-again'
+    tab.editableApi.body = { password: 'edited-again' }
+    expect(tab.responseData.requestInfo).toEqual(snapshot)
+    expect(tab.responseData.requestInfo).not.toBe(snapshot)
+    expect(tab.responseData.requestSnapshotUnavailable).toBe(false)
+    expect(method.mock.calls[0].at(-1)).toEqual({ includeRequestSnapshot: true })
+  })
+
+  it('does not invent a full request from a stored redacted result or an edited draft', async () => {
+    const page = await mountPage()
+    await page.click('[data-node="api_1"]')
+    const tab = page.state().activeTab
+    tab.editableApi.headers = { Authorization: 'Bearer draft-must-not-be-used' }
+    mocks.api.testApi.mockResolvedValue({ data: { response: { status_code: 200, body: {} },
+      request: { method: 'POST', url: 'https://example.test/history', headers: { Authorization: '<redacted>' } },
+      request_snapshot: null, request_snapshot_available: false,
+    } })
+    await page.state().sendRequest(); await settle()
+    expect(tab.responseData.requestInfo).toBeNull()
+    expect(tab.responseData.requestSnapshotUnavailable).toBe(true)
+    expect(tab.responseData.statusCode).toBe(200)
+  })
+
+  it('does not present a request draft as actual transport evidence after a lost platform response', async () => {
+    const page = await mountPage()
+    await page.click('[data-node="api_1"]')
+    mocks.api.testApi.mockRejectedValue(new Error('Synthetic response loss'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await page.state().sendRequest(); await settle()
+      expect(page.state().activeTab.responseData.requestInfo).toBeNull()
+      expect(page.state().activeTab.responseData.requestSnapshotUnavailable).toBe(true)
+    } finally { log.mockRestore() }
   })
 })

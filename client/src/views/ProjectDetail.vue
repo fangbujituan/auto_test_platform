@@ -642,6 +642,7 @@ const createEmptyResponse = () => ({
   size: null,
   timestamp: null,
   requestInfo: null,
+  requestSnapshotUnavailable: false,
   responseSnapshot: null
 })
 
@@ -1311,11 +1312,12 @@ const deleteCurrentApi = () => {
 
 const sendTabRequest = (tab) => {
   const environment_id = currentEnvId.value || undefined
+  const options = { includeRequestSnapshot: true }
   return tab.type === 'api_case'
     ? testApiCase(projectId.value, tab.apiId, tab.rawId, {
       request: apiCaseRequestChanges(tab.editableApi, tab._snapshot), environment_id,
-    })
-    : testApiRequest(projectId.value, tab.rawId, { ...apiCaseRequest(tab.editableApi), environment_id })
+    }, options)
+    : testApiRequest(projectId.value, tab.rawId, { ...apiCaseRequest(tab.editableApi), environment_id }, options)
 }
 
 // 测试接口
@@ -1374,13 +1376,6 @@ const sendRequest = async () => {
 
   testingApi.value = true
   const startTime = Date.now()
-  const sentRequest = {
-    method: tab.editableApi.method,
-    url: (tab.editableApi.base_url || '') + (tab.editableApi.path || ''),
-    headers: cloneApiValue(tab.editableApi.headers || {}),
-    params: cloneApiValue(tab.editableApi.params || {}),
-    body: cloneApiValue(tab.editableApi.body),
-  }
   
   try {
     const res = await sendTabRequest(tab)
@@ -1391,6 +1386,11 @@ const sendRequest = async () => {
     }
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(2) + 's'
+    // Only the transport can supply resolved variables, auth and exact body
+    // bytes. Never reconstruct this request from a draft or stored redaction.
+    const requestInfo = res.data?.request_snapshot_available === true
+      ? cloneApiValue(res.data.request_snapshot) : null
+    const requestSnapshotUnavailable = requestInfo == null
     
     if (res.data && res.data.response) {
       tab.responseData = {
@@ -1403,7 +1403,8 @@ const sendRequest = async () => {
         duration,
         size: res.data.response.size,
         timestamp: new Date().toLocaleString(),
-        requestInfo: res.data.request || sentRequest
+        requestInfo,
+        requestSnapshotUnavailable,
       }
     } else if (res.data && res.data.error) {
       // 请求发出但连接失败等错误
@@ -1416,7 +1417,8 @@ const sendRequest = async () => {
         duration: (res.data.duration || 0) + 's',
         size: 0,
         timestamp: new Date().toLocaleString(),
-        requestInfo: res.data.request || null,
+        requestInfo,
+        requestSnapshotUnavailable,
         error: res.data.error
       }
       ElMessage.error(res.data.error.type + ': ' + res.data.error.message)
@@ -1434,7 +1436,8 @@ const sendRequest = async () => {
       duration: ((Date.now() - startTime) / 1000).toFixed(2) + 's',
       size: null,
       timestamp: new Date().toLocaleString(),
-      requestInfo: sentRequest
+      requestInfo: null,
+      requestSnapshotUnavailable: true,
     }
     ElMessage.error('请求失败: ' + (error.message || '未知错误'))
   } finally {

@@ -220,7 +220,7 @@
             <el-empty v-else description="暂无响应头数据" :image-size="80" />
           </el-tab-pane>
           <el-tab-pane label="Info" name="info">
-            <div v-if="responseData.info || responseData.body" class="response-info">
+            <div v-if="responseData.info || responseData.requestInfo || responseData.body" class="response-info">
               <el-descriptions :column="2" border size="small">
                 <el-descriptions-item label="状态码">
                   <el-tag :type="getStatusCodeType(responseData.statusCode)" size="small">{{ responseData.statusCode }}</el-tag>
@@ -233,11 +233,11 @@
                 <el-descriptions-item label="报告状态">{{ responseData.info?.report_status || 'unknown' }}</el-descriptions-item>
                 <el-descriptions-item label="请求方式" :span="2">
                   <el-tag :type="getMethodTagType(responseData.requestInfo?.method)" size="small">
-                    {{ responseData.requestInfo?.method || editableApi.method }}
+                    {{ responseData.requestInfo?.method || '—' }}
                   </el-tag>
                 </el-descriptions-item>
                 <el-descriptions-item label="完整URL" :span="2">
-                  <span class="info-url">{{ responseData.requestInfo?.url || buildFullUrl() }}</span>
+                  <span class="info-url">{{ responseData.requestInfo?.url || '—' }}</span>
                 </el-descriptions-item>
               </el-descriptions>
 
@@ -249,10 +249,16 @@
                 <div class="info-block-title">请求参数 (Params)</div>
                 <pre class="json-view">{{ JSON.stringify(responseData.requestInfo.params, null, 2) }}</pre>
               </div>
-              <div class="info-block" v-if="responseData.requestInfo?.body && Object.keys(responseData.requestInfo.body).length">
+              <div class="info-block" v-if="hasRequestBody">
                 <div class="info-block-title">请求体 (Body)</div>
-                <pre class="json-view">{{ JSON.stringify(responseData.requestInfo.body, null, 2) }}</pre>
+                <pre class="json-view">{{ requestBodyText }}</pre>
               </div>
+              <request-curl-block
+                v-if="responseData.requestInfo?.url || responseData.requestSnapshotUnavailable"
+                :command="requestCurl"
+                :configured-only="!!responseData.requestInfo && !hasExecutedRequest"
+                :unavailable-text="responseData.requestSnapshotUnavailable ? '未保留本次执行的完整请求快照，无法生成实际请求的 cURL。' : undefined"
+              />
             </div>
             <el-empty v-else description="暂无响应信息" :image-size="80" />
           </el-tab-pane>
@@ -267,7 +273,9 @@ import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent }
 import { FolderOpened, Clock, RefreshRight, ArrowRight, DocumentChecked } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'
 import JsonEditor from './JsonEditor.vue'
+import RequestCurlBlock from './RequestCurlBlock.vue'
 import { formatResponseBody } from '../utils/responseBody'
+import { buildRequestCurl } from '../utils/requestCurl'
 import {
   getRequestTab, setRequestTab,
   getResponseTab, setResponseTab,
@@ -376,13 +384,6 @@ const handlePrefixUrlChange = (id) => {
   props.editableApi.prefix_url_id = id || null
 }
 
-// 用于 Info 面板和 buildFullUrl 的解析
-const resolvedBaseUrl = computed(() => {
-  if (props.editableApi.base_url) return props.editableApi.base_url
-  if (selectedPrefixUrl.value?.url) return selectedPrefixUrl.value.url
-  return ''
-})
-
 // 当前接口的标识：组件被销毁重建时随 props 切换；优先用 DB id，新建未保存的没记忆
 const apiKey = computed(() => props.apiData?.id == null ? null : `${props.isCase ? 'case' : 'api'}:${props.apiData.id}`)
 
@@ -476,15 +477,6 @@ const getMethodTagType = (method) => {
   return map[method] || 'info'
 }
 
-const buildFullUrl = () => {
-  const base = resolvedBaseUrl.value || ''
-  const path = props.editableApi.path || ''
-  if (isAbsoluteUrl.value) return path.trim()
-  if (!base && !path) return '-'
-  if (base && !base.endsWith('/') && path && !path.startsWith('/')) return `${base}/${path}`
-  return `${base}${path}`
-}
-
 const formatSize = (bytes) => {
   if (!bytes || bytes === 0) return '0 B'
   const k = 1024
@@ -494,6 +486,16 @@ const formatSize = (bytes) => {
 }
 
 const responseBodyText = computed(() => formatResponseBody(props.responseData.bodyRaw ?? props.responseData.body))
+const hasRequestBody = computed(() => {
+  const request = props.responseData.requestInfo
+  return !!request && request.body_provided !== false
+    && (request.body_provided === true || request.body_bytes != null || request.body != null)
+})
+const requestBodyText = computed(() => formatResponseBody(props.responseData.requestInfo?.body_bytes ?? props.responseData.requestInfo?.body))
+const hasExecutedRequest = computed(() => props.responseData.info?.request_snapshot_available === true || Boolean(props.responseData.info?.request))
+const requestCurl = computed(() => buildRequestCurl(props.responseData.requestInfo, {
+  urlIncludesParams: props.responseData.requestInfo?.url_includes_params ?? hasExecutedRequest.value,
+}))
 const isJsonResponse = computed(() => {
   try {
     JSON.parse(responseBodyText.value)

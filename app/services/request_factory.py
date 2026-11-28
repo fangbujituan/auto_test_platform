@@ -126,7 +126,8 @@ class RequestFactory:
         body_value = None if body is _UNSET else body
         record = {"method": str(method).upper(), "url": url,
                   "headers": dict(headers or {}), "params": dict(params or {}),
-                  "body": body_value, "body_type": body_type, "body_provided": provided}
+                  "body": body_value, "body_type": body_type, "body_provided": provided,
+                  "url_includes_params": False}
         result = {"success": False, "request": record, "response": None,
                   "error": None, "duration": 0.0,
                   "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -161,6 +162,11 @@ class RequestFactory:
                     body_provided=provided)
                 if target_policy is not None:
                     target_policy(snapshot.url)
+                # Capture the actual prepared attempt before dispatch so a
+                # connection failure still has its encoded/authenticated request.
+                record.update(method=snapshot.method, url=snapshot.url,
+                              headers=dict(snapshot.headers), body_bytes=snapshot.body_bytes,
+                              body_provided=snapshot.body_provided, url_includes_params=True)
                 response = self.session.send(
                     snapshot.to_requests(), timeout=effective_timeout,
                     verify=verify_tls, proxies=proxies or {}, allow_redirects=False,
@@ -168,10 +174,11 @@ class RequestFactory:
                 )
                 prepared = getattr(response, "request", None)
                 if prepared is not None:
-                    record.update(url=prepared.url, headers=dict(prepared.headers),
-                                  body_bytes=prepared.body)
+                    record.update(method=prepared.method, url=prepared.url, headers=dict(prepared.headers),
+                                  body_bytes=prepared.body, url_includes_params=True)
                 else:
-                    record.update(url=snapshot.url, headers=snapshot.headers, body_bytes=snapshot.body_bytes)
+                    record.update(url=snapshot.url, headers=snapshot.headers,
+                                  body_bytes=snapshot.body_bytes, url_includes_params=True)
                 location = response.headers.get("Location")
                 if not allow_redirects or response.status_code not in (301, 302, 303, 307, 308) or not location:
                     break

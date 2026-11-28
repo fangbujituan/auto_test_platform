@@ -12,6 +12,7 @@ from app.engine.api_engine import ApiEngine
 from app.engine.api_engine.results import RequestRecord, ResponseRecord, StepResult
 from app.engine.api_engine.security import MASK
 from app.models.api import Api
+from app.models.api_engine_run import ApiEngineRun
 from app.models.base import db
 from app.routes import api as api_routes
 from tests.api_engine.platform.test_host import HEADERS, app as host_app
@@ -163,3 +164,23 @@ def test_legacy_projection_handles_binary_evidence_without_a_run_redactor():
     assert result["response"]["body_bytes"] == {
         "encoding": "base64", "data": base64.b64encode(response_bytes).decode(),
     }
+
+
+@pytest.mark.parametrize('includes_params', [True, False, None])
+def test_request_query_encoding_metadata_survives_public_response_projection(includes_params):
+    timestamp = datetime.now()
+    step = StepResult(name='query metadata', api_id=140, step_index=0, passed=True,
+        request=RequestRecord('GET', 'https://example.test/query?existing=1', {}, {'tag': ['a', 'b']},
+                              None, 'json', body_provided=False, url_includes_params=includes_params),
+        response=ResponseRecord(200, 'OK', {}, {}, '{}', 2, 'utf-8', 1),
+        assertions=[], extracts=[], duration=0.001, started_at=timestamp, finished_at=timestamp)
+
+    legacy = api_routes._step_to_legacy_response(step)
+    # Exercise the managed model's public serializer without inserting a DB row.
+    record = ApiEngineRun(run_id='query-metadata', state='finished', effective_mode='debug',
+                          result={'steps': [step.to_dict()]})
+    managed = api_routes._managed_to_legacy_response(record)
+    for result in (legacy, managed):
+        encoded = json.loads(json.dumps(result))
+        assert encoded['request']['url_includes_params'] is includes_params
+        assert encoded['request']['params'] == {'tag': ['a', 'b']}

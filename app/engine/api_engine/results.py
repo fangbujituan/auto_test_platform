@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import base64
+import json
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from typing import Any
@@ -14,6 +16,15 @@ from typing import Any
 
 def _isoformat(dt: datetime | None) -> str | None:
     return dt.strftime("%Y-%m-%d %H:%M:%S") if dt else None
+
+
+def _snapshot_json_default(value):
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            return {"encoding": "base64", "data": base64.b64encode(value).decode("ascii")}
+    raise TypeError("Request snapshot contains a non-JSON value")
 
 
 @dataclass
@@ -74,6 +85,9 @@ class RequestRecord:
     body_type: str
     body_provided: bool | None = None
     body_bytes: bytes | None = None
+    # Prepared URLs already contain their effective query; legacy/custom
+    # snapshots may not say whether their separate params still need encoding.
+    url_includes_params: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -85,7 +99,23 @@ class RequestRecord:
             "body_type": self.body_type,
             "body_provided": self.body_provided,
             "body_bytes": self.body_bytes,
+            "url_includes_params": self.url_includes_params,
         }
+
+    def to_snapshot(self) -> dict[str, Any] | None:
+        """Unredacted, JSON-safe evidence for one opt-in live response only.
+
+        A rejected/unprepared factory request is not execution evidence. Custom
+        transports without the preparation marker retain their returned record.
+        Reporters and persistence must continue to use their redacted serializers.
+        """
+        if self.url_includes_params is False:
+            return None
+        try:
+            return json.loads(json.dumps(self.to_dict(), default=_snapshot_json_default,
+                                         ensure_ascii=False, allow_nan=False))
+        except (TypeError, ValueError):
+            return None
 
 
 @dataclass
