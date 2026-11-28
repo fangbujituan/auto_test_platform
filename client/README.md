@@ -27,6 +27,18 @@ npm run build
 npm run preview   # 预览构建产物
 ```
 
+## 资源链接
+
+接口管理支持通过 URL 定位已保存的资源，并保留 `projectName` 参数：
+
+- 接口：`/projects/:projectId?projectName=testProject&api_id=ID`
+- 接口管理下的接口用例：`/projects/:projectId?projectName=testProject&api_id=ID&case_id=ID`
+- 需求抽屉：`/projects/:projectId/requirements?projectName=testProject&detail=ID`
+
+打开接口或接口用例、切换页签时，地址栏会同步当前资源；复制链接到新窗口或刷新页面可恢复该资源。浏览器前进、后退会保留本页未保存的草稿，但刷新页面不会保存草稿，请先保存修改。
+
+需求抽屉全屏按钮旁的链接按钮可复制当前需求链接，同时保留列表筛选条件。团队分享时应使用同事可访问的部署域名；`localhost` 仅指向访问者本机。资源链接仍受原有登录和访问权限控制。
+
 ## 测评
 
 顶部 Agent、Skill、CLI 测评分别进入 `/evaluations/agent`、`/evaluations/skill`、`/evaluations/cli` 列表。三类复用列表和详情组件，详情路径为 `/evaluations/<type>/<evaluationId>`。搜索条件与分页参数保留在 URL 中。

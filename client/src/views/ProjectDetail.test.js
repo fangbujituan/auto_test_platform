@@ -77,9 +77,9 @@ let tree
 const resetTree = () => { tree = [{ type: 'folder', raw_id: 1, id: 'folder_1', name: '模块', children: [sourceApi()] }] }
 async function settle() { for (let count = 0; count < 12; count++) { await Promise.resolve(); await nextTick() } }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
-async function mountPage() {
+async function mountPage(path = '/projects/1') {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:projectId', component: ProjectDetail }] })
-  await router.push('/projects/1')
+  await router.push(path)
   const app = createApp({ render: () => h(RouterView) })
   app.config.warnHandler = () => {}
   app.directive('loading', () => {})
@@ -97,7 +97,7 @@ async function mountPage() {
   apps.push({ app, container })
   await settle()
   const state = () => app._instance.subTree.component.subTree.component.setupState
-  return { container, state, async click(selector) { container.querySelector(selector).click(); await settle() } }
+  return { container, state, router, async click(selector) { container.querySelector(selector).click(); await settle() } }
 }
 
 beforeEach(() => {
@@ -120,6 +120,242 @@ beforeEach(() => {
   mocks.api.testApiCase.mockResolvedValue({ data: { response: { status_code: 200, body: null, headers: {}, size: 0 } } })
 })
 afterEach(() => { apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() }); vi.unstubAllGlobals() })
+
+describe('shareable API resource URLs', () => {
+  it.each([
+    ['api', '?projectName=testProject&api_id=1'],
+    ['api_case', '?projectName=testProject&api_id=1&case_id=1'],
+  ])('opens the exact %s from a shared URL and restores it in a fresh page', async (type, query) => {
+    tree[0].children[0].children.push(savedCase(1))
+    const path = `/projects/1${query}`
+    const page = await mountPage(path)
+    await vi.waitFor(() => expect(page.state().activeTab).toMatchObject({ type, rawId: 1, apiId: 1 }))
+    expect(page.state().openTabs).toHaveLength(1)
+    expect(mocks.setCurrentKey).toHaveBeenLastCalledWith(`${type}_1`)
+    expect(mocks.expand).toHaveBeenCalledWith('parent')
+    expect(page.router.currentRoute.value.fullPath).toBe(path)
+
+    const refreshed = await mountPage(page.router.currentRoute.value.fullPath)
+    await vi.waitFor(() => expect(refreshed.state().activeTab).toMatchObject({ type, rawId: 1, apiId: 1 }))
+    expect(refreshed.state().openTabs).toHaveLength(1)
+    expect(refreshed.container.querySelector(`[data-is-case="${type === 'api_case'}"]`)).not.toBeNull()
+  })
+
+  it('updates the URL on tree and tab selection and preserves drafts across browser back and forward', async () => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage('/projects/1?projectName=testProject&origin=shared')
+    await page.click('[data-node="api_1"]')
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject', origin: 'shared', api_id: '1' }))
+    const apiTab = page.state().activeTab
+    apiTab.editableApi.body = { unsaved: true }
+    await page.click('[data-node="api_case_1"]')
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toMatchObject({ api_id: '1', case_id: '1' }))
+    expect(page.state().openTabs).toHaveLength(2)
+
+    page.router.back()
+    await vi.waitFor(() => {
+      expect(page.router.currentRoute.value.query.case_id).toBeUndefined()
+      expect(page.state().activeTab).toBe(apiTab)
+    })
+    expect(apiTab.editableApi.body).toEqual({ unsaved: true })
+    expect(apiTab.modified).toBe(true)
+    page.router.forward()
+    await vi.waitFor(() => expect(page.state().activeTab).toMatchObject({ type: 'api_case', rawId: 1 }))
+    expect(page.router.currentRoute.value.query.case_id).toBe('1')
+    expect(page.state().openTabs).toHaveLength(2)
+    await page.click('[data-tab="api_1"]')
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject', origin: 'shared', api_id: '1' }))
+    expect(apiTab.editableApi.body).toEqual({ unsaved: true })
+  })
+
+  it('keeps the URL aligned when closing the active or all tabs', async () => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage('/projects/1?projectName=testProject')
+    await page.click('[data-node="api_1"]')
+    await page.click('[data-node="api_case_1"]')
+    page.state().closeTab(page.state().activeTab.id)
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject', api_id: '1' }))
+    expect(page.state().activeTab.type).toBe('api')
+    page.state().closeAllTabs()
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject' }))
+    expect(page.state().activeTab).toBeNull()
+    expect(page.container.querySelector('[data-is-case]')).toBeNull()
+  })
+
+  it('keeps the latest tab choice when a previous URL navigation has not finished', async () => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage('/projects/1?api_id=1')
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(1))
+    const apiTab = page.state().activeTab
+    await page.click('[data-node="api_case_1"]')
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query.case_id).toBe('1'))
+    const caseTab = page.state().activeTab
+    await page.click('[data-tab="api_1"]')
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query.case_id).toBeUndefined())
+    page.state().switchTab(caseTab.id)
+    page.state().switchTab(apiTab.id)
+    await settle()
+    await vi.waitFor(() => {
+      expect(page.router.currentRoute.value.query).toEqual({ api_id: '1' })
+      expect(page.state().activeTab).toBe(apiTab)
+    })
+  })
+
+  it('does not share an unsaved API and adds its stable ID after saving', async () => {
+    const page = await mountPage('/projects/1?projectName=testProject&api_id=1')
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(1))
+    page.state().openNewTab(1)
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject' }))
+    page.state().activeTab.editableApi.name = '新建接口'
+    const draftId = page.state().activeTab.id
+    mocks.api.createApi.mockImplementation(async (_project, payload) => {
+      tree[0].children.push({ ...sourceApi(), ...payload, id: 'api_3', raw_id: 3 })
+      return { data: { ...payload, id: 3 } }
+    })
+    await page.state().saveApiChanges()
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject', api_id: '3' }))
+    expect(page.state().activeTab).toMatchObject({ id: draftId, rawId: 3, isNew: false })
+  })
+
+  it('dismisses the pending save-directory dialog on back navigation without saving the wrong API', async () => {
+    const page = await mountPage('/projects/1?api_id=1')
+    const existing = page.state().activeTab
+    page.state().openNewTab()
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query.api_id).toBeUndefined())
+    const draft = page.state().activeTab
+    draft.editableApi.name = '待选择目录的草稿'
+    await page.state().saveApiChanges()
+    expect(page.state().saveFolderDialogVisible).toBe(true)
+    page.router.back()
+    await vi.waitFor(() => expect(page.state().activeTab).toBe(existing))
+    expect(page.state().saveFolderDialogVisible).toBe(false)
+    await page.state().confirmSaveFolder()
+    expect(mocks.api.createApi).not.toHaveBeenCalled()
+    expect(existing.rawId).toBe(1)
+    expect(draft.isNew).toBe(true)
+    expect(draft.editableApi.name).toBe('待选择目录的草稿')
+  })
+
+  it.each([
+    'api_id=invalid', 'api_id=0', 'api_id=1&api_id=3', 'case_id=1',
+    'api_id=1&case_id=999', 'api_id=3&case_id=1',
+  ])('shows a resource error instead of stale details for %s', async query => {
+    tree[0].children[0].children.push(savedCase(1))
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3 })
+    const page = await mountPage('/projects/1?api_id=1')
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(1))
+    await page.router.push(`/projects/1?${query}`)
+    await vi.waitFor(() => expect(page.state().resourceError).toBeTruthy())
+    expect(page.container.querySelector('[data-is-case]')).toBeNull()
+    expect(page.router.currentRoute.value.fullPath).toBe(`/projects/1?${query}`)
+    await page.router.push('/projects/1?api_id=1')
+    await vi.waitFor(() => expect(page.state().resourceError).toBeFalsy())
+    expect(page.container.querySelector('[data-is-case="false"]')).not.toBeNull()
+  })
+
+  it('restores the latest URL after an in-flight initial tree load', async () => {
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3 })
+    const pending = deferred()
+    mocks.folders.getFolderTree.mockReturnValueOnce(pending.promise)
+    const page = await mountPage('/projects/1?api_id=1')
+    expect(page.state().activeTab).toBeNull()
+    await page.router.push('/projects/1?api_id=3')
+    pending.resolve({ data: structuredClone(tree) })
+    await vi.waitFor(() => expect(page.state().activeTab).toMatchObject({ type: 'api', rawId: 3 }))
+    expect(page.router.currentRoute.value.query.api_id).toBe('3')
+    expect(page.state().openTabs).toHaveLength(1)
+  })
+
+  it('keeps an unsaved tab opened before the initial directory finishes loading', async () => {
+    const pending = deferred()
+    mocks.folders.getFolderTree.mockReturnValueOnce(pending.promise)
+    const page = await mountPage('/projects/1?projectName=testProject')
+    page.state().openNewTab(1)
+    const draft = page.state().activeTab
+    draft.editableApi.name = '未保存草稿'
+    pending.resolve({ data: structuredClone(tree) })
+    await settle()
+    expect(page.state().activeTab).toBe(draft)
+    expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject' })
+  })
+
+  it('distinguishes a failed directory load from a missing resource and restores on retry', async () => {
+    mocks.folders.getFolderTree.mockRejectedValueOnce(new Error('Network unavailable'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const page = await mountPage('/projects/1?api_id=1')
+      expect(page.state().resourceError).toContain('目录加载失败')
+      expect(page.state().resourceLoading).toBe(false)
+      expect(page.router.currentRoute.value.query.api_id).toBe('1')
+      await page.state().retryRouteResource(); await settle()
+      expect(page.state().resourceError).toBe('')
+      expect(page.state().activeTab).toMatchObject({ type: 'api', rawId: 1 })
+    } finally { log.mockRestore() }
+  })
+
+  it('does not save or execute the old tab while the linked case is loading or failed', async () => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage('/projects/1?api_id=1')
+    let reject
+    mocks.api.getApiCase.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+    await page.router.push('/projects/1?api_id=1&case_id=1'); await settle()
+    expect(page.state().activeTab).toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }))
+    reject(new Error('Forbidden')); await settle()
+    expect(page.state().resourceError).toContain('资源加载失败')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }))
+    expect(mocks.api.testApi).not.toHaveBeenCalled()
+    expect(mocks.api.updateApi).not.toHaveBeenCalled()
+    expect(page.state().openTabs).toHaveLength(1)
+  })
+
+  it('does not change another page URL when an in-flight case save completes after leaving', async () => {
+    const page = await mountPage('/projects/1?api_id=1')
+    page.router.addRoute({ path: '/other', component: Empty })
+    const state = page.state(), pending = deferred()
+    mocks.api.createApiCase.mockReturnValueOnce(pending.promise)
+    state.showSaveAsCase()
+    const saving = state.confirmSaveAsCase()
+    await page.router.push('/other'); await settle()
+    pending.resolve({ data: { ...savedCase(2), id: 2 } })
+    await saving; await settle()
+    expect(page.router.currentRoute.value.fullPath).toBe('/other')
+  })
+
+  it('does not reopen a case after a newer URL selects another API', async () => {
+    tree[0].children[0].children.push(savedCase(1))
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3 })
+    const pending = deferred()
+    mocks.api.getApiCase.mockReturnValueOnce(pending.promise)
+    const page = await mountPage('/projects/1?api_id=1&case_id=1')
+    await vi.waitFor(() => expect(mocks.api.getApiCase).toHaveBeenCalledWith(1, 1, 1))
+    await page.router.push('/projects/1?api_id=3')
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(3))
+    pending.resolve({ data: { ...savedCase(1), id: 1 } })
+    await settle()
+    expect(page.state().activeTab).toMatchObject({ type: 'api', rawId: 3 })
+    expect(page.router.currentRoute.value.query).toEqual({ api_id: '3' })
+    expect(page.state().openTabs.some(tab => tab.type === 'api_case')).toBe(false)
+  })
+
+  it.each(['new', 'close-all'])('cancels a pending case selection when choosing %s', async action => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage('/projects/1?projectName=testProject')
+    await page.click('[data-node="api_1"]')
+    const pending = deferred()
+    mocks.api.getApiCase.mockReturnValueOnce(pending.promise)
+    await page.click('[data-node="api_case_1"]')
+    if (action === 'new') page.state().openNewTab(1)
+    else page.state().closeAllTabs()
+    await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject' }))
+    pending.resolve({ data: { ...savedCase(1), id: 1 } })
+    await settle()
+    expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject' })
+    expect(page.state().openTabs.some(tab => tab.type === 'api_case')).toBe(false)
+    if (action === 'new') expect(page.state().activeTab?.isNew).toBe(true)
+    else expect(page.state().activeTab).toBeNull()
+  })
+})
 
 describe('saving API request variants as independent cases', () => {
   it('requires a name, snapshots current edits and false responses, refreshes and opens the child without saving the source API', async () => {

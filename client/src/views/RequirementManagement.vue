@@ -73,7 +73,7 @@
         </section>
         <div v-if="detailId" class="detail-backdrop" aria-hidden="true" @click.self="closeDetail" />
         <aside v-if="detailId" class="detail-panel" role="dialog" aria-label="需求详情" @keydown.esc="handleDetailEscape">
-          <header class="detail-header"><div class="detail-title"><span class="req-number">{{ selectedDetail?.req_number || '需求详情' }}</span><h2>{{ selectedDetail?.title || '查看需求' }}</h2><span v-if="selectedDetail" class="detail-summary">{{ statusLabel(selectedDetail.status) }} · {{ priorityLabel(selectedDetail.priority) }}</span></div><div class="detail-navigation"><el-button :icon="ArrowLeft" :disabled="neighborsLoading || !neighbors.previous_id" :loading="neighborDirection === 'previous_id'" aria-label="上一条需求" title="上一条需求" @click="navigateNeighbor('previous_id')" /><el-button :icon="ArrowRight" :disabled="neighborsLoading || !neighbors.next_id" :loading="neighborDirection === 'next_id'" aria-label="下一条需求" title="下一条需求" @click="navigateNeighbor('next_id')" /><el-button :icon="FullScreen" aria-label="在独立页打开" title="在独立页打开" @click="openIndependent(detailId)" /><el-button ref="detailCloseRef" :icon="Close" aria-label="关闭详情" title="关闭详情（Esc）" @click="closeDetail" /></div></header>
+          <header class="detail-header"><div class="detail-title"><span class="req-number">{{ selectedDetail?.req_number || '需求详情' }}</span><h2>{{ selectedDetail?.title || '查看需求' }}</h2><span v-if="selectedDetail" class="detail-summary">{{ statusLabel(selectedDetail.status) }} · {{ priorityLabel(selectedDetail.priority) }}</span></div><div class="detail-navigation"><el-button :icon="ArrowLeft" :disabled="neighborsLoading || !neighbors.previous_id" :loading="neighborDirection === 'previous_id'" aria-label="上一条需求" title="上一条需求" @click="navigateNeighbor('previous_id')" /><el-button :icon="ArrowRight" :disabled="neighborsLoading || !neighbors.next_id" :loading="neighborDirection === 'next_id'" aria-label="下一条需求" title="下一条需求" @click="navigateNeighbor('next_id')" /><el-button :icon="FullScreen" aria-label="在独立页打开" title="在独立页打开" @click="openIndependent(detailId)" /><el-button :icon="Link" :loading="copyingDetailLink" aria-label="复制需求链接" title="复制需求链接" @click="copyDetailLink" /><el-button ref="detailCloseRef" :icon="Close" aria-label="关闭详情" title="关闭详情（Esc）" @click="closeDetail" /></div></header>
           <p v-if="neighborMessage" class="neighbor-message" role="status">{{ neighborMessage }}</p>
           <RequirementDetailContent :key="`${projectId}:${userId}:${detailId}`" ref="detailRef" :requirement-id="detailId" :project-id="projectId" :metadata="metadata" :sprints="sprints" :tags="allTags" :members="members" :before-save="captureBeforeSave" @loaded="onDetailLoaded" @saved="onSaved" @deleted="onDeleted" />
         </aside>
@@ -166,7 +166,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Close, Filter, FullScreen, MoreFilled, Plus, Refresh, Search, Setting, Tickets, Warning } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Close, Filter, FullScreen, Link, MoreFilled, Plus, Refresh, Search, Setting, Tickets, Warning } from '@element-plus/icons-vue'
 import DOMPurify from 'dompurify'
 import MainLayout from '../components/MainLayout.vue'
 import ProjectSidebar from '../components/ProjectSidebar.vue'
@@ -418,6 +418,7 @@ async function loadProjectionMore(all=false, parentId=null) {
   if(focused && globalThis.document?.activeElement===globalThis.document.body)tableArea.value?.querySelector(`[data-requirement-id="${focused}"]`)?.focus({preventScroll:true})
 }
 const detailRef = ref(null), detailCloseRef = ref(null), selectedDetail = ref(null), neighbors = ref({previous_id:null,next_id:null}), neighborsLoading = ref(false), neighborDirection = ref(''), neighborMessage = ref('')
+const copyingDetailLink = ref(false)
 let neighborSequence = 0, savedNeighbors = {}, hasListMutation = false
 async function refreshNeighbors(id = detailId.value) {
   if (!isActive() || !id) return null
@@ -431,6 +432,20 @@ async function refreshNeighbors(id = detailId.value) {
 }
 function openDetail(id, event) { if (!isActive()) return; if (!detailId.value) { sessionAnchor = captureAnchor(); triggerElement = event?.currentTarget || null; hasListMutation = false }; return navigateQuery({...currentQuery(),detail:String(id)}) }
 function closeDetail() { if (!isActive()) return; const query = currentQuery(); delete query.detail; return navigateQuery(query) }
+async function copyDetailLink() {
+  if (!isActive() || !detailId.value || copyingDetailLink.value) return
+  const sourcePath = route.fullPath
+  const link = new URL(router.resolve({path:route.path,query:route.query}).href, window.location.href).href
+  copyingDetailLink.value = true
+  try {
+    await navigator.clipboard.writeText(link)
+    if (isActive() && route.fullPath === sourcePath) ElMessage.success('需求链接已复制')
+  } catch {
+    if (isActive() && route.fullPath === sourcePath) ElMessage.warning('复制失败，请复制浏览器地址栏中的链接分享需求。')
+  } finally {
+    copyingDetailLink.value = false
+  }
+}
 function handleDetailEscape(event) { if (event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); closeDetail() }
 function listReturnPath() { return safeRequirementListReturn(router.resolve?.({path:route.path,query:currentQuery()})?.fullPath || route.fullPath, projectId.value) }
 function rememberListPosition(focusId = detailId.value) { if (!isActive()) return; const anchor = captureAnchor(); if (anchor) saveRequirementListSession(userId.value, projectId.value, listReturnPath(), {...anchor, focusId:focusId || independentFocusId || triggerElement?.dataset?.requirementId}) }

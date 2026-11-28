@@ -30,10 +30,12 @@ vi.mock('../components/requirements/RequirementTracking.vue', () => ({ default: 
 
 import RequirementManagement from '../views/RequirementManagement.vue'
 import RequirementDetail from '../views/RequirementDetail.vue'
+import { ElMessage } from 'element-plus'
 import { authState } from '../stores/auth'
 import { saveRequirementListSession } from './requirementWorkbench'
 
 const apps = []
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 const EmptyPage = defineComponent({ render: () => h('main', 'Other page') })
 const Slot = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
 const Empty = defineComponent({ render: () => h('div') })
@@ -65,10 +67,11 @@ async function mountRoute(path) {
   app.mount(container)
   apps.push({ app, container })
   await settle()
-  return { router, state: () => app._instance.subTree.component.subTree.component.setupState }
+  return { router, container, state: () => app._instance.subTree.component.subTree.component.setupState }
 }
 
 beforeEach(() => {
+  Object.values(ElMessage).forEach(mock => mock.mockClear())
   authState.user = { id: 1, username: 'tester' }
   const entries = new Map()
   vi.stubGlobal('localStorage', { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) })
@@ -87,9 +90,60 @@ beforeEach(() => {
     status: 'draft', priority: 'medium', assignee_ids: [], tags: [], description: '',
   } }))
 })
-afterEach(() => { apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() }); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => {
+  apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() })
+  if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
+  else delete navigator.clipboard
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('requirement pages with real Vue Router navigation', () => {
+  it('copies the drawer URL beside fullscreen and reopens the same requirement with list context', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const page = await mountRoute('/projects/1/requirements?projectName=testProject&page=3&statuses=testing&detail=7')
+    const fullscreen = page.container.querySelector('[aria-label="在独立页打开"]')
+    expect(fullscreen.nextElementSibling.getAttribute('aria-label')).toBe('复制需求链接')
+    fullscreen.nextElementSibling.click()
+    await settle()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const sharedUrl = new URL(writeText.mock.calls[0][0])
+    expect(sharedUrl.origin).toBe(window.location.origin)
+    expect(sharedUrl.pathname).toBe('/projects/1/requirements')
+    expect(Object.fromEntries(sharedUrl.searchParams)).toEqual({projectName:'testProject',page:'3',statuses:'testing',detail:'7'})
+    expect(ElMessage.success).toHaveBeenCalledWith('需求链接已复制')
+    clearCalls()
+    const reopened = await mountRoute(sharedUrl.pathname + sharedUrl.search)
+    expect(reopened.state().detailId).toBe(7)
+    expect(reopened.state().selectedDetail.id).toBe(7)
+    expect(mocks.api.getRequirement).toHaveBeenCalledWith(7, expect.objectContaining({params:{project_id:1}}))
+  })
+
+  it.each(['unavailable', 'denied'])('shows an actionable message when clipboard access is %s', async state => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: state === 'unavailable' ? undefined : {writeText:vi.fn().mockRejectedValue(new Error('denied'))} })
+    const page = await mountRoute('/projects/1/requirements?detail=7')
+    const initial = page.router.currentRoute.value.fullPath
+    await page.state().copyDetailLink()
+    expect(ElMessage.warning).toHaveBeenCalledWith('复制失败，请复制浏览器地址栏中的链接分享需求。')
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(page.router.currentRoute.value.fullPath).toBe(initial)
+    expect(page.state().copyingDetailLink).toBe(false)
+  })
+
+  it('ignores clipboard completion after closing the drawer', async () => {
+    let finishCopy
+    const writeText = vi.fn(() => new Promise(resolve => { finishCopy = resolve }))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const page = await mountRoute('/projects/1/requirements?detail=7')
+    const pending = page.state().copyDetailLink()
+    await page.state().closeDetail()
+    finishCopy()
+    await pending
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(ElMessage.warning).not.toHaveBeenCalled()
+  })
+
   it.each(['/projects/1/requirements?detail=7&statuses=testing', '/projects/1/requirements/7'])('does not request again while leaving %s for login', async initial => {
     const page = await mountRoute(initial)
     const oldState = page.state()

@@ -221,7 +221,13 @@
           @open-env-manager="envManagerVisible = true"
         />
 
-        <div v-if="openTabs.length === 0" class="empty-state">
+        <div v-if="resourceLoading" v-loading="true" class="empty-state" role="status">正在打开资源…</div>
+        <div v-else-if="resourceError" class="empty-state" role="alert">
+          <el-empty :description="resourceError" :image-size="120">
+            <el-button @click="retryRouteResource">重试</el-button>
+          </el-empty>
+        </div>
+        <div v-else-if="!activeTab" class="empty-state">
           <el-empty description="请选择一个接口查看详情" :image-size="120" />
         </div>
 
@@ -598,6 +604,46 @@ const activeTabId = ref('')
 let tabIdCounter = 0
 
 const activeTab = computed(() => openTabs.value.find(t => t.id === activeTabId.value) || null)
+const resourceLoading = ref(false)
+const resourceError = ref('')
+const treeReady = ref(false)
+let nodeSelectionVersion = 0
+let pendingTabNavigation = null
+let disposed = false
+
+// Only saved resource identifiers belong in shareable URLs; request drafts stay in their tabs.
+const syncResourceRoute = async (replace = false) => {
+  if (disposed) return
+  const query = { ...route.query }
+  delete query.api_id
+  delete query.case_id
+  const tab = activeTab.value
+  if (tab && !tab.isNew && tab.rawId) {
+    query.api_id = String(tab.type === 'api_case' ? tab.apiId : tab.rawId)
+    if (tab.type === 'api_case') query.case_id = String(tab.rawId)
+  }
+  const location = { path: route.path, query, hash: route.hash }
+  const fullPath = router.resolve(location).fullPath
+  // Even a navigation back to the current URL must cancel an older pending push.
+  if (fullPath === route.fullPath && !pendingTabNavigation) return
+  const navigation = { fullPath, tabId: activeTabId.value }
+  pendingTabNavigation = navigation
+  try {
+    await router[replace ? 'replace' : 'push'](location)
+  } finally {
+    if (pendingTabNavigation === navigation) pendingTabNavigation = null
+  }
+}
+
+const activateTab = (id, syncRoute = true) => {
+  if (disposed) return
+  nodeSelectionVersion++
+  activeTabId.value = id
+  currentFolder.value = null
+  resourceLoading.value = false
+  resourceError.value = ''
+  if (syncRoute) void syncResourceRoute()
+}
 
 const caseBreadcrumbs = computed(() => {
   if (activeTab.value?.type !== 'api_case') return []
@@ -679,13 +725,13 @@ const checkTabModified = (tab) => {
 }
 
 // 打开一个已有接口的 tab
-const openApiTab = (apiData) => {
+const openApiTab = (apiData, syncRoute = true) => {
   // 已有 tab 则切过去
   const type = apiData.type === 'api_case' ? 'api_case' : 'api'
   const rawId = apiData.raw_id ?? apiData.id
   const existing = openTabs.value.find(t => !t.isNew && t.type === type && t.rawId === rawId)
   if (existing) {
-    activeTabId.value = existing.id
+    activateTab(existing.id, syncRoute)
     return
   }
   const id = `tab_${++tabIdCounter}`
@@ -711,7 +757,7 @@ const openApiTab = (apiData) => {
     responseData: type === 'api_case' ? buildResponseFromSnapshot(apiData.response_snapshot) : buildResponseFromExample(apiData.response_example),
     apiData // 保留原始数据引用
   })
-  activeTabId.value = id
+  activateTab(id, syncRoute)
 }
 
 // 打开一个新建接口的 tab
@@ -732,12 +778,11 @@ const openNewTab = (folderId = null, editableOverride = null) => {
     responseData: createEmptyResponse(),
     apiData: null
   })
-  activeTabId.value = id
+  activateTab(id)
 }
 
 const switchTab = (tabId) => {
-  nodeSelectionVersion++
-  activeTabId.value = tabId
+  activateTab(tabId)
   // 同步中间栏树选中状态
   const tab = openTabs.value.find(t => t.id === tabId)
   if (tab && tab.rawId && treeRef.value) {
@@ -766,35 +811,35 @@ const closeTab = (tabId) => {
   if (activeTabId.value === tabId) {
     // 激活相邻 tab
     if (openTabs.value.length > 0) {
-      activeTabId.value = openTabs.value[Math.min(idx, openTabs.value.length - 1)].id
+      activateTab(openTabs.value[Math.min(idx, openTabs.value.length - 1)].id)
     } else {
-      activeTabId.value = ''
+      activateTab('')
     }
   }
 }
 
 const closeOtherTabs = (tabId) => {
   openTabs.value = openTabs.value.filter(t => t.id === tabId)
-  activeTabId.value = tabId
+  activateTab(tabId)
 }
 
 const closeLeftTabs = (index) => {
   openTabs.value = openTabs.value.slice(index)
   if (!openTabs.value.find(t => t.id === activeTabId.value)) {
-    activeTabId.value = openTabs.value[0]?.id || ''
+    activateTab(openTabs.value[0]?.id || '')
   }
 }
 
 const closeRightTabs = (index) => {
   openTabs.value = openTabs.value.slice(0, index + 1)
   if (!openTabs.value.find(t => t.id === activeTabId.value)) {
-    activeTabId.value = openTabs.value[openTabs.value.length - 1]?.id || ''
+    activateTab(openTabs.value[openTabs.value.length - 1]?.id || '')
   }
 }
 
 const closeAllTabs = () => {
   openTabs.value = []
-  activeTabId.value = ''
+  activateTab('')
 }
 
 // 导入对话框
@@ -879,6 +924,8 @@ const handleKeyDown = (event) => {
 
 // 组件卸载时清理事件监听
 onUnmounted(() => {
+  disposed = true
+  nodeSelectionVersion++
   window.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
@@ -888,13 +935,22 @@ const loadTree = async () => {
   loading.value = true
   try {
     const res = await getFolderTree(projectId.value)
+    if (disposed) return false
+    const initialLoad = !treeReady.value
     treeData.value = injectNodeKeys(res.data || [])
+    treeReady.value = true
     await nextTick()
+    if (initialLoad && (route.query.api_id !== undefined || route.query.case_id !== undefined)) void restoreRouteResource()
     if (activeTab.value?.rawId) revealTreeResource(activeTab.value.rawId, activeTab.value.type)
     return true
   } catch (error) {
+    if (disposed) return false
     console.error('加载目录树失败:', error)
     ElMessage.error('加载目录树失败')
+    if (!treeReady.value && (route.query.api_id !== undefined || route.query.case_id !== undefined)) {
+      resourceLoading.value = false
+      resourceError.value = '目录加载失败，暂时无法打开链接中的资源，请重试'
+    }
     return false
   } finally {
     loading.value = false
@@ -947,9 +1003,8 @@ const getMethodType = (method) => {
 }
 
 // 树节点点击
-let nodeSelectionVersion = 0
 const handleNodeClick = async (data) => {
-  const selection = ++nodeSelectionVersion
+  const selection = data.type === 'folder' ? nodeSelectionVersion : ++nodeSelectionVersion
   if (data.type === 'api') {
     openApiTab(data)
     currentFolder.value = null
@@ -965,7 +1020,9 @@ const handleNodeClick = async (data) => {
       if (selection !== nodeSelectionVersion) return
       openApiTab({ ...data, ...response.data, id: data.id, type: 'api_case', raw_id: data.raw_id })
     } catch (error) {
+      if (selection !== nodeSelectionVersion || disposed) return
       console.error('加载接口用例失败:', error)
+      ElMessage.error('加载接口用例失败，请重试')
     }
   } else if (data.type === 'folder') {
     currentFolder.value = data
@@ -1499,14 +1556,16 @@ const saveApiChanges = async () => {
 
 // 确认选择目录后创建接口
 const confirmSaveFolder = async () => {
+  if (!saveFolderDialogVisible.value) return
   await doCreateApi()
   saveFolderDialogVisible.value = false
 }
 
 // 执行创建接口
 const doCreateApi = async () => {
-  savingApi.value = true
   const tab = activeTab.value
+  if (disposed || savingApi.value || !tab?.isNew) return
+  savingApi.value = true
   try {
     const newApiData = {
       name: tab.editableApi.name,
@@ -1534,6 +1593,7 @@ const doCreateApi = async () => {
     tab.apiId = tab.rawId
     tab.name = tab.editableApi.name
     tab.method = tab.editableApi.method
+    if (!disposed && activeTabId.value === tab.id) await syncResourceRoute(true)
     
     await loadTree()
     
@@ -1623,6 +1683,76 @@ const revealTreeResource = (id, type = 'api') => {
   for (let parent = node?.parent; parent; parent = parent.parent) parent.expand?.()
   if (type === 'api') node?.expand?.()
   treeRef.value?.setCurrentKey(key)
+}
+
+const parseResourceId = value => typeof value === 'string' && /^[1-9]\d*$/.test(value)
+  && Number.isSafeInteger(Number(value)) ? Number(value) : null
+
+const restoreRouteResource = async () => {
+  if (disposed) return
+  // A tab action already activated its resource. In particular, keep an unsaved tab
+  // when that action removes the previous resource's URL parameters.
+  if (pendingTabNavigation?.fullPath === route.fullPath && pendingTabNavigation.tabId === activeTabId.value) return
+  const selection = ++nodeSelectionVersion
+  saveFolderDialogVisible.value = false
+  // Keep drafts in openTabs, but do not let shortcuts act on the previous resource
+  // while a shared link is loading or cannot be opened.
+  activeTabId.value = ''
+  currentFolder.value = null
+  const hasApi = route.query.api_id !== undefined
+  const hasCase = route.query.case_id !== undefined
+  resourceError.value = ''
+  resourceLoading.value = false
+  if (!hasApi && !hasCase) {
+    treeRef.value?.setCurrentKey(null)
+    return
+  }
+  const apiId = parseResourceId(route.query.api_id)
+  const caseId = hasCase ? parseResourceId(route.query.case_id) : null
+  if (!apiId || (hasCase && !caseId)) {
+    resourceError.value = '资源链接无效，请检查接口和用例 ID'
+    treeRef.value?.setCurrentKey(null)
+    return
+  }
+  if (!treeReady.value) {
+    resourceLoading.value = true
+    return
+  }
+  const type = hasCase ? 'api_case' : 'api'
+  const id = caseId || apiId
+  const api = findNodeById(treeData.value, apiId, 'api')
+  const node = hasCase ? findNodeById(api?.children || [], caseId, 'api_case') : api
+  if (!node || (hasCase && Number(node.api_id) !== apiId)) {
+    resourceError.value = '链接中的接口或用例不存在，可能已删除或无权访问'
+    treeRef.value?.setCurrentKey(null)
+    return
+  }
+  const existing = openTabs.value.find(tab => !tab.isNew && tab.type === type && tab.rawId === id)
+  resourceLoading.value = true
+  try {
+    if (existing) {
+      activateTab(existing.id, false)
+    } else {
+      const data = hasCase ? (await getApiCase(projectId.value, apiId, caseId)).data : node
+      if (selection !== nodeSelectionVersion || disposed) return
+      openApiTab({ ...node, ...data, id: node.id, type, raw_id: id }, false)
+    }
+    await nextTick()
+    if (!disposed && activeTab.value?.type === type && activeTab.value?.rawId === id) revealTreeResource(id, type)
+  } catch (error) {
+    if (selection !== nodeSelectionVersion || disposed) return
+    resourceLoading.value = false
+    resourceError.value = '资源加载失败，请检查访问权限或稍后重试'
+    treeRef.value?.setCurrentKey(null)
+  }
+}
+
+const retryRouteResource = async () => {
+  const wasReady = treeReady.value
+  if (await loadTree()) {
+    // The first successful tree load restores the initial URL itself.
+    if (wasReady) await restoreRouteResource()
+  }
 }
 
 const showSaveAsCase = () => {
@@ -1744,6 +1874,8 @@ const formatResponseBody = (body) => {
   }
   return String(body)
 }
+
+watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { immediate: true })
 </script>
 
 <style scoped>
