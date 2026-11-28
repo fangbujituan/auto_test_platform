@@ -63,6 +63,9 @@
           </div>
         </div>
 
+        <el-alert v-if="route.query.requirement_id" title="仅显示此需求关联的记录" type="info" :closable="false">
+          <el-button link type="primary" @click="returnToRequirement">返回需求</el-button><el-button link @click="clearRequirementFilter">查看项目全部</el-button>
+        </el-alert>
         <div class="tree-container" v-loading="loading">
           <el-tree
             ref="treeRef"
@@ -232,6 +235,7 @@
           </div>
 
           <el-scrollbar class="detail-content">
+            <LinkedRequirements kind="bugs" :target-id="currentBug.id" :project-id="projectId" />
             <div class="detail-section">
               <div class="section-label">基本信息</div>
               <el-descriptions :column="2" border size="small">
@@ -550,7 +554,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -593,12 +597,25 @@ import {
 } from '../api/folder'
 import MainLayout from '../components/MainLayout.vue'
 import ProjectSidebar from '../components/ProjectSidebar.vue'
+import { parseRequirementId } from '../utils/requirementWorkbench'
+import { findLinkedTreeNode } from '../utils/requirementLinkedNavigation'
+import LinkedRequirements from '../components/requirements/LinkedRequirements.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => parseInt(route.params.projectId))
 const projectName = computed(() => route.query.projectName || '项目详情')
+const linkedRequirementId = computed(() => parseRequirementId(route.query.requirement_id))
+let linkedTreeSequence = 0, linkedTreeDisposed = false, selectedNodeSequence = 0
+function clearRequirementFilter() {
+  const query = {...route.query}; delete query.requirement_id; delete query.case_id; delete query.bug_id
+  router.replace({query})
+}
+function returnToRequirement() {
+  if (linkedRequirementId.value) router.push({name:'RequirementManagement',params:{projectId:projectId.value},query:{projectName:projectName.value,detail:String(linkedRequirementId.value)}})
+}
+
 
 const loading = ref(false)
 const treeData = ref([])
@@ -703,17 +720,35 @@ const loadFolders = async () => {
 
 // 加载目录树
 const loadTree = async () => {
+  if (linkedTreeDisposed || !(['BugManagement','BugManagementNew'].includes(route.name)) || !parseRequirementId(route.params.projectId)) return
+  const sequence = ++linkedTreeSequence
+  selectedNodeSequence++
+  currentBug.value = null
+  currentFolder.value = null
   loading.value = true
   try {
-    const res = await getBugTree(projectId.value)
+    if (route.query.requirement_id && !linkedRequirementId.value) throw new Error('需求筛选参数无效')
+    const params = linkedRequirementId.value ? {requirement_id:linkedRequirementId.value} : {}
+    const res = await getBugTree(projectId.value, params)
+    if (sequence !== linkedTreeSequence || linkedTreeDisposed) return
     treeData.value = injectNodeKeys(res.data || [])
+    currentBug.value = null
+    currentFolder.value = null
+    const selectedId = parseRequirementId(route.query.bug_id)
+    const node = selectedId && findLinkedTreeNode(treeData.value, 'bug', selectedId)
+    if (node) {
+      await handleNodeClick(node)
+      await nextTick()
+      if (sequence === linkedTreeSequence && !linkedTreeDisposed) treeRef.value?.setCurrentKey(node._node_key, true)
+    }
   } catch (error) {
-    console.error('加载目录树失败:', error)
-    ElMessage.error('加载目录树失败')
+    if (sequence === linkedTreeSequence && !linkedTreeDisposed) { treeData.value = []; ElMessage.error(error.response?.data?.message || error.message || '关联列表加载失败') }
   } finally {
-    loading.value = false
+    if (sequence === linkedTreeSequence) loading.value = false
   }
 }
+watch(() => [route.query.requirement_id,route.query.bug_id], () => { if (['BugManagement','BugManagementNew'].includes(route.name)) loadTree() })
+onBeforeUnmount(() => { linkedTreeDisposed = true; linkedTreeSequence++ })
 
 // 搜索
 const handleSearch = () => {
@@ -723,12 +758,16 @@ const handleSearch = () => {
 
 // 树节点点击
 const handleNodeClick = async (data) => {
+  const selection = ++selectedNodeSequence, treeSequence = linkedTreeSequence
+  const isCurrent = () => !linkedTreeDisposed && selection === selectedNodeSequence && treeSequence === linkedTreeSequence
   if (data.type === 'bug') {
     try {
       const res = await getBug(projectId.value, data.raw_id)
+      if (!isCurrent()) return
       currentBug.value = res.data
       currentFolder.value = null
     } catch (error) {
+      if (!isCurrent()) return
       console.error('加载Bug详情失败:', error)
       ElMessage.error('加载Bug详情失败')
     }

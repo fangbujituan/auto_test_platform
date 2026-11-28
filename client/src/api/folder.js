@@ -36,9 +36,10 @@ export function getBugFolderTree(projectId) {
 }
 
 // 获取测试用例目录树（包含测试用例）
-export function getTestCaseFolderTree(projectId) {
+export function getTestCaseFolderTree(projectId, params = {}) {
   return request({
     url: `/test-cases/tree/${projectId}`,
+    params,
     method: 'get'
   })
 }

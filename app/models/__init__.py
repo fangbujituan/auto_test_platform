@@ -10,9 +10,11 @@ from app.models.api import Api
 from app.models.api_folder import ApiFolder
 from app.models.module import Module
 from app.models.test_case import TestCaseManagement, TestCaseApiBinding
+from app.models.managed_case_execution import ManagedCaseExecution, ManagedCaseExecutionRound
 from app.models.bug import Bug
 from app.models.sprint import Sprint
 from app.models.requirement import Requirement, RequirementStatus
+from app.models.requirement_extension import RequirementSettings, RequirementExtension, RequirementPersonalMark, RequirementStatusEvent
 from app.models.tag import Tag, requirement_tags
 from app.models.operation_log import OperationLog
 from app.models.ai_provider import AIProviderConfig

@@ -16,6 +16,7 @@ from app.models.api import Api
 from app.models.api_folder import ApiFolder
 from app.utils.permission import require_permission, visible_project_ids
 from app.schemas.common import MessageResponseSchema
+from app.services.requirement_links import requested_requirement_targets, prune_requirement_tree
 
 test_case_blp = Blueprint(
     "test_case", __name__,
@@ -56,6 +57,7 @@ class TestCaseTreeView(MethodView):
     @require_permission("test_case:read")
     def get(self, project_id):
         """获取测试用例目录树（包含测试用例），支持多级嵌套。"""
+        linked_ids = requested_requirement_targets(project_id, "managed")
 
         def build_tree_node(folder):
             node = {
@@ -90,9 +92,8 @@ class TestCaseTreeView(MethodView):
 
             test_cases = TestCaseManagement.query.filter_by(
                 project_id=project_id,
-                folder_id=folder.id,
-                status=1
-            ).order_by(TestCaseManagement.created_at.desc()).all()
+                folder_id=folder.id
+            ).filter(TestCaseManagement.status == 1 if linked_ids is None else TestCaseManagement.id.in_(linked_ids)).order_by(TestCaseManagement.created_at.desc()).all()
 
             for tc in test_cases:
                 case_node = {
@@ -132,8 +133,8 @@ class TestCaseTreeView(MethodView):
             tree = [build_tree_node(folder) for folder in root_folders]
 
             uncategorized_cases = TestCaseManagement.query.filter_by(
-                project_id=project_id, folder_id=None, status=1
-            ).order_by(TestCaseManagement.created_at.desc()).all()
+                project_id=project_id, folder_id=None
+            ).filter(TestCaseManagement.status == 1 if linked_ids is None else TestCaseManagement.id.in_(linked_ids)).order_by(TestCaseManagement.created_at.desc()).all()
 
             if uncategorized_cases:
                 uncategorized_node = {
@@ -174,7 +175,7 @@ class TestCaseTreeView(MethodView):
 
                 tree.append(uncategorized_node)
 
-            return jsonify({"code": 0, "data": tree})
+            return jsonify({"code": 0, "data": prune_requirement_tree(tree, linked_ids, "case")})
 
         except Exception as e:
             return jsonify({
@@ -203,6 +204,9 @@ class TestCasesView(MethodView):
         query = TestCaseManagement.query.filter(
             TestCaseManagement.project_id.in_(visible_project_ids(permission_code="test_case:read"))
         )
+        linked_ids = requested_requirement_targets(project_id, "managed")
+        if linked_ids is not None:
+            query = query.filter(TestCaseManagement.id.in_(linked_ids))
 
         if project_id:
             query = query.filter_by(project_id=project_id)

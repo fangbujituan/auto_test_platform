@@ -5,6 +5,7 @@
 创建时间: 2026-03-12
 """
 from app.models.base import db, BaseModel
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
 
 class OperationLog(BaseModel):
@@ -18,7 +19,7 @@ class OperationLog(BaseModel):
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), comment="关联项目ID")
     target_type = db.Column(db.String(50), comment="操作对象类型，如 requirement, sprint")
     target_id = db.Column(db.Integer, comment="操作对象ID")
-    detail = db.Column(db.Text, comment="操作详情")
+    detail = db.Column(db.Text().with_variant(MEDIUMTEXT(), "mysql"), comment="操作详情")
 
     # 关系
     operator = db.relationship("User", foreign_keys=[operator_id], backref="operation_logs")

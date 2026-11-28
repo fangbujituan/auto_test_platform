@@ -20,6 +20,7 @@ from app.models.result import TestResult
 from app.models.module import Module
 from app.utils.permission import login_required, check_project_permission, visible_project_ids
 from app.schemas.common import MessageResponseSchema
+from app.services.requirement_project_cleanup import delete_requirement_project_data
 
 project_blp = Blueprint(
     "project", __name__,
@@ -156,6 +157,7 @@ class ProjectDetailView(MethodView):
         project = Project.query.get_or_404(project_id)
 
         try:
+            delete_requirement_project_data(project_id)
             # 1. 删除测试结果
             case_ids = [c.id for c in TestCase.query.filter_by(
                 project_id=project_id

@@ -13,6 +13,7 @@ from app.models.bug import Bug
 from app.models.api_folder import ApiFolder
 from app.utils.permission import login_required, check_project_permission, validate_project_reference
 from app.schemas.common import MessageResponseSchema
+from app.services.requirement_links import requested_requirement_targets, prune_requirement_tree
 
 bug_blp = Blueprint(
     "bug", __name__,
@@ -34,6 +35,7 @@ class BugTreeView(MethodView):
     @check_project_permission('read')
     def get(self, project_id):
         """获取Bug目录树（包含Bug），支持多级嵌套。"""
+        linked_ids = requested_requirement_targets(project_id, "bugs")
 
         def build_tree_node(folder):
             node = {
@@ -146,7 +148,7 @@ class BugTreeView(MethodView):
 
                 tree.append(uncategorized_node)
 
-            return jsonify({"code": 0, "data": tree})
+            return jsonify({"code": 0, "data": prune_requirement_tree(tree, linked_ids, "bug")})
 
         except Exception as e:
             return jsonify({
@@ -173,6 +175,9 @@ class BugsView(MethodView):
         keyword = request.args.get('keyword')
 
         query = Bug.query.filter_by(project_id=project_id)
+        linked_ids = requested_requirement_targets(project_id, "bugs")
+        if linked_ids is not None:
+            query = query.filter(Bug.id.in_(linked_ids))
 
         if status:
             query = query.filter_by(status=status)

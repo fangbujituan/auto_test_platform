@@ -139,7 +139,7 @@ def resolve_project_id(*, allow_missing=False):
             if isinstance(supplied, bool) or str(int(supplied)) != str(supplied):
                 raise ValueError
             supplied = int(supplied)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             _deny(400, "项目ID必须为正整数")
         if supplied <= 0:
             _deny(400, "项目ID必须为正整数")

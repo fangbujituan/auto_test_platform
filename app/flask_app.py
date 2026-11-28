@@ -149,6 +149,10 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
     from app.routes.api_import import import_blp
     from app.routes.sprint import sprint_blp
     from app.routes.requirement import requirement_blp, tag_blp, operation_log_blp
+    from app.routes.requirement_extensions import requirement_extensions_blp
+    from app.routes.requirement_links import requirement_links_blp
+    from app.routes.requirement_projection import requirement_projection_blp
+    from app.routes.requirement_tracking import managed_execution_blp
     from app.routes.ai_provider import ai_provider_blp
     from app.routes.ai_chat import ai_chat_blp
     from app.routes.ai_prompt import ai_prompt_blp
@@ -185,6 +189,10 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
     api.register_blueprint(import_blp)
     api.register_blueprint(sprint_blp)
     api.register_blueprint(requirement_blp)
+    api.register_blueprint(requirement_extensions_blp)
+    api.register_blueprint(requirement_links_blp)
+    api.register_blueprint(requirement_projection_blp)
+    api.register_blueprint(managed_execution_blp)
     api.register_blueprint(tag_blp)
     api.register_blueprint(operation_log_blp)
     api.register_blueprint(ai_provider_blp)

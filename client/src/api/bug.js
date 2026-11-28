@@ -69,9 +69,10 @@ export function getBugStatistics(projectId) {
 }
 
 // 获取Bug目录树（包含Bug）
-export function getBugTree(projectId) {
+export function getBugTree(projectId, params = {}) {
   return request({
     url: `/projects/${projectId}/bugs/tree`,
+    params,
     method: 'get'
   })
 }

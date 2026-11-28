@@ -4,6 +4,7 @@
 作者: yandc
 创建时间: 2026-01-19
 """
+from uuid import uuid4
 from app.models.base import db, BaseModel
 
 
@@ -11,6 +12,9 @@ class TestCaseManagement(BaseModel):
     """测试用例管理模型（用于用例管理，区别于API测试用例）。"""
 
     __tablename__ = "test_case_management"
+
+    # Survives edits and distinguishes a new case reusing an old numeric ID/no.
+    execution_identity = db.Column(db.String(32), nullable=False, default=lambda: uuid4().hex)
 
     case_no = db.Column(db.String(50), nullable=False, unique=True, comment="用例编号（自动生成）")
     title = db.Column(db.String(200), nullable=False, comment="用例标题")

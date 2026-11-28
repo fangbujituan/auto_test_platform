@@ -1,0 +1,35 @@
+{
+  "database": "temporary SQLite",
+  "project_requirement_count": 10006,
+  "python": "3.13.14",
+  "platform": "Darwin",
+  "execution": "single process Flask test client; no network; concurrency 1",
+  "warmup_requests_per_endpoint": 5,
+  "measurements": {
+    "list_100_rows": {
+      "samples": 30,
+      "p50_ms": 32.82,
+      "p95_ms": 40.72,
+      "max_ms": 50.58
+    },
+    "filtered_list_100_rows": {
+      "samples": 30,
+      "p50_ms": 36.54,
+      "p95_ms": 49.04,
+      "max_ms": 59.02
+    },
+    "detail": {
+      "samples": 30,
+      "p50_ms": 3.12,
+      "p95_ms": 3.43,
+      "max_ms": 3.44
+    },
+    "overview": {
+      "samples": 30,
+      "p50_ms": 5.12,
+      "p95_ms": 5.5,
+      "max_ms": 5.55
+    }
+  },
+  "limitations": "Local regression signal only; not a production or MySQL performance guarantee."
+}
