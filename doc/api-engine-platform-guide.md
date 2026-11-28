@@ -1,6 +1,6 @@
 # ATP API 引擎 v2 平台接入与切换
 
-本说明对应 `app/services/api_engine_host.py`、`app/routes/api_engine.py` 与 `app/models/api_engine_run.py`。核心规格和离线用法见 [引擎 README](../app/engine/api_engine/README.md)，整体交付范围见 [交付记录](api-engine-upgrade-delivery.md)。依赖由正式 `requirements.txt` 安装；最小平台验收环境可安装 `requirements-engine-host.txt`。默认配置模板见 `.env.example`。实现默认关闭新执行入口；本文的测试均未调用真实业务接口，也未部署或切换生产流量。
+本说明对应 `app/services/api_engine_host.py`、`app/routes/api_engine.py` 与 `app/models/api_engine_run.py`。核心规格和离线用法见 [引擎 README](../app/engine/api_engine/README.md)，整体交付范围见 [交付记录](api-engine-upgrade-delivery.md)。完整平台统一使用 `pip install -r requirements.txt` 安装运行依赖，其中已包含 API 引擎核心与平台运行依赖子集。默认配置模板见 `.env.example`。实现默认关闭新执行入口；本文的测试均未调用真实业务接口，也未部署或切换生产流量。
 
 ## 配置与授权
 
@@ -100,6 +100,8 @@
 
 开关关闭时保留旧执行路径。开启后 inline、已保存 API、TestCase、手工自动化、Webhook、cron 进入同一核心管道。API 调试默认 `debug`，回归默认 `verify`；显式零断言调试只表示未验证。
 
+已保存 API 的 `/test` 在 `debug` 模式下遇到相对路径且无法解析出基础 URL 时，返回 HTTP 200、`code=0` 和 `data.execution_status="not_executed"`，提示填写基础 URL 或选择配置了前置 URL 的环境。此结果的 `success`、`passed` 为 false，`gate="blocked"`，没有被测响应或 `run_id`；不发送请求、不创建运行记录、不轮询。前端对明确缺少地址的配置提前提示。`verify` 模式及非法协议、凭证 URL 等配置继续按校验失败处理，不自动使用 ATP 页面地址作为被测服务地址。
+
 - 保存 API `/test`、`/run-sequence`、手工自动化与 Webhook 在 `execution_version="2.0"` 时返回异步运行，并要求提交键。旧同步调用仍返回兼容投影，并附加新语义；未完成时必须按返回的 `run_id` 查询。
 - TestCase 保持同步接口和 TestResult 投影，检查真实项目权限，批量输入不允许跨项目上下文，保留输入顺序。
 - 自动化取消必须携带 `run_id`，单凭 `task_id` 不会伪造完成。Webhook token 仅授权所属任务，执行身份为任务作用域；后续用户查询仍须有项目权限。
@@ -108,6 +110,8 @@
 - 现有 `quality_metrics.py` 继续使用 TestResult，范围是 API TestCase 趋势；它不是所有新引擎运行的完整仪表盘。历史自动化统计使用规范 run 的 pass rate/completeness，无证据值保持空。
 
 前端先读 capabilities，再选择新入口。提交键和接受后的 run_id 存在当前用户的 sessionStorage 中，网络不确定时保留；页面通过有界、可停止的轮询恢复运行。卸载页面会停止轮询，不等于取消后台任务。响应 false/null 和缺失状态码按原值展示，不补成 200。
+
+旧版单接口 `/test` 同步 POST 的浏览器等待上限为 330 秒，覆盖引擎 300 秒硬预算与结果回传余量；其他请求继续使用 10 秒超时，新版仍通过短提交和轮询获取结果。同步请求超时不会自动重发。真实传输结果使用引擎的脱敏、可 JSON 序列化投影，字节内容按 UTF-8 文本或带编码信息的 base64 返回。
 
 ## 迁移与回退顺序
 
@@ -126,7 +130,10 @@
 
 ## 可复现验证
 
+以下命令在已安装完整平台运行依赖的虚拟环境中执行，额外安装测试依赖。若只准备最小 API 引擎平台验收环境，应安装 `requirements-engine-host.txt` 和 `requirements-engine-test.txt`；host 文件只是运行依赖子集，不自带 pytest，也不替代完整平台安装。
+
 ```sh
+venv/bin/python -m pip install -r requirements-engine-test.txt
 venv/bin/python -m pytest -c pytest-engine.ini -q tests/api_engine/platform/test_host.py
 npm --prefix client run test:engine
 npm --prefix client run build

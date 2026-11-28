@@ -53,12 +53,20 @@ export function getApiCategories(projectId) {
   })
 }
 
+// 旧入口同步等待完整运行：300 秒运行预算 + 30 秒回传余量，兼容已保存的长 timeout。
+// 仅覆盖 legacy 测试 POST；managed 提交与单次查询保留全局 10 秒超时。
+const LEGACY_API_TEST_TIMEOUT_MS = 330_000
+
 // 测试执行API接口
 export async function testApi(projectId, apiId, data) {
   const capabilities = await getEngineCapabilities()
   if (capabilities.data?.host?.enabled) {
     const scope = `api:${projectId}:${apiId}`
     const accepted = await submitManaged(`/projects/${projectId}/apis/${apiId}/test`, data, scope)
+    if (accepted.data?.execution_status === 'not_executed') {
+      submissionFor(scope).clear()
+      return accepted
+    }
     const response = await waitForEngineResult(accepted.data.run_id)
     submissionFor(scope).clear()
     return { code: 0, data: legacyApiResponse(response.data) }
@@ -66,6 +74,7 @@ export async function testApi(projectId, apiId, data) {
   return request({
     url: `/projects/${projectId}/apis/${apiId}/test`,
     method: 'post',
-    data
+    data,
+    timeout: LEGACY_API_TEST_TIMEOUT_MS
   })
 }

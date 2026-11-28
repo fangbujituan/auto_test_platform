@@ -1,7 +1,7 @@
 <template>
-  <div class="key-value-editor">
+  <div class="key-value-editor" :class="{ 'key-value-editor--plain': plain }">
     <div class="editor-toolbar">
-      <el-button size="small" @click="openBulkEdit">
+      <el-button size="small" :text="plain" @click="openBulkEdit">
         <el-icon><EditPen /></el-icon>
         批量编辑
       </el-button>
@@ -9,8 +9,8 @@
 
     <el-table
       :data="rows"
-      stripe
-      border
+      :stripe="!plain"
+      :border="!plain"
       size="small"
       class="kv-table"
     >
@@ -38,7 +38,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column prop="type" label="参数类型" width="100" align="center">
+      <el-table-column prop="type" label="参数类型" :width="plain ? 120 : 100" align="center">
         <template #default="{ row }">
           <el-select
             v-model="row.type"
@@ -90,7 +90,7 @@
       :close-on-click-modal="false"
       append-to-body
     >
-      <div class="bulk-edit-tips">
+      <div class="bulk-edit-tips" :class="{ 'bulk-edit-tips--plain': plain }">
         粘贴或编辑 JSON 对象，键即字段名、值即字段值。<br>
         例：<code>{"Content-Type": "application/json", "Authorization": "Bearer xxx"}</code>
       </div>
@@ -101,6 +101,7 @@
         spellcheck="false"
         placeholder='{"key1": "value1", "key2": 123, "key3": true}'
         class="bulk-edit-textarea"
+        :class="{ 'bulk-edit-textarea--plain': plain }"
       />
       <div v-if="bulkEditError" class="bulk-edit-error">
         <el-icon><WarningFilled /></el-icon>
@@ -122,6 +123,10 @@ const props = defineProps({
   modelValue: {
     type: Object,
     default: () => ({})
+  },
+  plain: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -325,5 +330,96 @@ const applyBulkEdit = () => {
   gap: 6px;
   font-size: 13px;
   color: #f56c6c;
+}
+
+/* Opt-in styling for the compact API request panel. */
+.key-value-editor--plain .editor-toolbar {
+  margin-bottom: 4px;
+}
+
+.key-value-editor--plain .editor-toolbar :deep(.el-button) {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.key-value-editor--plain .editor-toolbar :deep(.el-icon) {
+  margin-right: 4px;
+}
+
+.key-value-editor--plain .kv-table {
+  --el-table-header-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-row-hover-bg-color: transparent;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.key-value-editor--plain :deep(.el-table__cell) {
+  height: 36px;
+  padding: 4px 0;
+  border-right: 0;
+}
+
+.key-value-editor--plain :deep(th.el-table__cell) {
+  font-weight: 500;
+}
+
+.key-value-editor--plain :deep(.cell) {
+  padding: 0 8px;
+  line-height: 20px;
+}
+
+.key-value-editor--plain :deep(.el-input__wrapper),
+.key-value-editor--plain :deep(.el-select__wrapper) {
+  min-height: 28px;
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: 0 0 0 1px transparent inset;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.key-value-editor--plain :deep(.el-input__inner) {
+  height: 28px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.key-value-editor--plain :deep(.el-input__wrapper:hover),
+.key-value-editor--plain :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--el-border-color) inset;
+}
+
+.key-value-editor--plain :deep(.el-input__wrapper.is-focus),
+.key-value-editor--plain :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+}
+
+.key-value-editor--plain .kv-table :deep(.el-button) {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.bulk-edit-tips--plain {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.bulk-edit-tips--plain code {
+  padding: 0;
+  background: transparent;
+  font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+.bulk-edit-textarea--plain :deep(.el-textarea__inner) {
+  background: transparent;
+  font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
 }
 </style>

@@ -50,7 +50,10 @@ CSV 导出当前筛选快照，包括资产、趋势、项目、最近执行、�
 
 ## 验证
 
+先用 `pip install -r requirements.txt` 安装完整平台运行依赖，再额外安装测试依赖。运行依赖不包含 pytest。
+
 ```sh
+venv/bin/python -m pip install -r requirements-engine-test.txt
 venv/bin/python -m pytest app/tests/test_dashboard_overview.py -q
 cd client
 npx vitest run src/composables/useDashboard.test.js src/utils/dashboard.test.js src/api/dashboard.test.js

@@ -58,7 +58,10 @@ ATP 通过 argv 调用官方 skill-up，不复制其源码。当前适配器已�
 
 ## 验证
 
+先用 `pip install -r requirements.txt` 安装完整平台运行依赖，再额外安装测试依赖。运行依赖不包含 pytest。
+
 ```sh
+venv/bin/python -m pip install -r requirements-engine-test.txt
 venv/bin/python -m pytest app/tests/test_evaluation_api.py app/tests/test_evaluation_runner.py -q
 cd client
 npx vitest run src/api/evaluation.test.js
@@ -86,7 +89,7 @@ venv/bin/python -m app.seed_evaluation_demo --all-users
 
 记录名称带 `[演示]`，接口返回 `isDemo: true`，报告也明确注明未执行真实 Agent、Skill 或 CLI。进行中和排队状态是静态展示，不会进入真实执行队列，不会触发进程或模型调用。演示记录可以直接在列表删除；该操作只影响选中的演示记录。
 
-脚本按用户和固定套件 ID 幂等生成。重复运行不会增加重复记录、覆盖已有内容或恢复已删除的演示，也不会修改真实测评。演示数据测试可独立运行：
+脚本按用户和固定套件 ID 幂等生成。重复运行不会增加重复记录、覆盖已有内容或恢复已删除的演示，也不会修改真实测评。完成上节测试依赖安装后，演示数据测试可独立运行：
 
 ```sh
 venv/bin/python -m pytest app/tests/test_evaluation_demo.py -q

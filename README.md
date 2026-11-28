@@ -257,8 +257,14 @@ python -m venv venv
 .\venv\Scripts\activate        # Windows
 # source venv/bin/activate     # Linux/Mac
 
-# 安装依赖
+# 安装完整平台运行依赖
 pip install -r requirements.txt
+```
+
+`requirements.txt` 是完整平台的统一安装入口，会自动包含 API 引擎核心和平台运行依赖子集，无需逐个安装分层文件。运行依赖不包含 pytest；开发或执行后端测试时，额外安装：
+
+```bash
+pip install -r requirements-engine-test.txt
 ```
 
 创建数据库：

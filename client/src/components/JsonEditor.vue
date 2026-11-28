@@ -1,5 +1,5 @@
 <template>
-  <div class="json-editor">
+  <div class="json-editor" :class="{ 'json-editor--plain': plain }">
     <el-input
       v-model="jsonText"
       type="textarea"
@@ -26,6 +26,10 @@ const props = defineProps({
   placeholder: {
     type: String,
     default: ''
+  },
+  plain: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -111,5 +115,22 @@ const tryParseAndEmit = () => {
   flex: 1;
   resize: none;
   min-height: 0;
+}
+
+.json-editor--plain :deep(.el-textarea__inner) {
+  background: transparent;
+  box-shadow: 0 0 0 1px transparent inset;
+  font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.json-editor--plain :deep(.el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px var(--el-border-color) inset;
+}
+
+.json-editor--plain :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
 }
 </style>

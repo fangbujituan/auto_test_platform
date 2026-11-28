@@ -1,2 +1,4 @@
+# Shared pytest dependency for core, host and full-platform development tests.
+# Install requirements.txt as well when testing the full application.
 -r requirements-engine.txt
 pytest>=8.0.0,<9

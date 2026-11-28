@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const request = vi.hoisted(() => vi.fn())
 vi.mock('./request', () => ({ default: request }))
 import { submitManaged, waitForEngineResult } from './apiEngine'
+import { testApi } from './api'
 import { authState } from '../stores/auth'
 
 function memoryStorage() {
@@ -17,6 +18,90 @@ beforeEach(() => {
 })
 
 describe('API engine submissions and queries', () => {
+  it('returns a missing-target debug result without polling or retaining a pending submission', async () => {
+    const notExecuted = { code: 0, data: {
+      execution_status: 'not_executed', success: false, passed: false, gate: 'blocked',
+      error: { type: 'configuration_error', message: '未发送：请填写基础 URL' }
+    } }
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(notExecuted)
+
+    const result = await testApi(1, 140, { method: 'GET', base_url: '', path: '/api/sprints' })
+
+    expect(result).toEqual(notExecuted)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][0].url).toBe('/projects/1/apis/140/test')
+    expect(sessionStorage.getItem('api-engine-submission:1:api:1:140')).toBeNull()
+
+    // A corrected request starts a new submission and displays its actual result.
+    const previousKey = request.mock.calls[1][0].headers['Idempotency-Key']
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'configured-run', state: 'queued' } })
+    request.mockResolvedValueOnce({ data: { run_id: 'configured-run', state: 'finished', result: {
+      gate: 'blocked', verdict: 'unverified', steps: [{ status: 'unverified', response: { status_code: 200 } }]
+    } } })
+    const executed = await testApi(1, 140, { method: 'GET', base_url: 'https://example.test', path: '/api/sprints' })
+    expect(request.mock.calls[3][0].headers['Idempotency-Key']).not.toBe(previousKey)
+    expect(request.mock.calls[4][0].url).toBe('/api-engine/runs/configured-run/result')
+    expect(executed.data.response.status_code).toBe(200)
+    expect(executed.data.passed).toBe(false)
+  })
+
+  it('preserves the not-executed result through the legacy debug path', async () => {
+    const result = { code: 0, data: { execution_status: 'not_executed', success: false } }
+    request.mockResolvedValueOnce({ data: { host: { enabled: false } } })
+    request.mockResolvedValueOnce(result)
+    expect(await testApi(1, 140, { base_url: '', path: '/api/sprints' })).toEqual(result)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([undefined, 120])('gives only the synchronous legacy test a bounded run wait (request timeout: %s)', async timeout => {
+    const data = { method: 'GET', base_url: 'https://example.test', path: '/api/sprints' }
+    if (timeout !== undefined) data.timeout = timeout
+    const result = { code: 0, data: { response: { status_code: 200 } } }
+    request.mockResolvedValueOnce({ data: { host: { enabled: false } } })
+    request.mockResolvedValueOnce(result)
+
+    expect(await testApi(1, 140, data)).toBe(result)
+    expect(request.mock.calls[0][0]).not.toHaveProperty('timeout')
+    expect(request.mock.calls[1][0]).toEqual({
+      url: '/projects/1/apis/140/test', method: 'post', data, timeout: 330_000
+    })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps managed submissions and individual result queries on the short request timeout', async () => {
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce({ data: { run_id: 'managed-run', state: 'queued' } })
+    request.mockResolvedValueOnce({ data: { run_id: 'managed-run', state: 'finished', result: {
+      gate: 'blocked', verdict: 'unverified', steps: [{ status: 'unverified', response: { status_code: 200 } }]
+    } } })
+
+    const response = await testApi(1, 140, { method: 'GET', base_url: 'https://example.test', path: '/api/sprints' })
+
+    expect(response.data.response.status_code).toBe(200)
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request.mock.calls[1][0].data.execution_version).toBe('2.0')
+    expect(request.mock.calls[2][0].url).toBe('/api-engine/runs/managed-run/result')
+    for (const [config] of request.mock.calls) expect(config).not.toHaveProperty('timeout')
+  })
+
+  it.each([false, true])('does not automatically replay a timed-out test submission (managed: %s)', async enabled => {
+    vi.useFakeTimers()
+    const timeoutError = Object.assign(new Error('test request timed out'), { code: 'ECONNABORTED' })
+    request.mockResolvedValueOnce({ data: { host: { enabled } } })
+    request.mockRejectedValueOnce(timeoutError)
+
+    await expect(testApi(1, 140, { method: 'POST', base_url: 'https://example.test', path: '/api/sprints' }))
+      .rejects.toBe(timeoutError)
+    await vi.advanceTimersByTimeAsync(330_000)
+
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls.filter(([config]) => config.method === 'post')).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+  })
+
   it('reuses the original key after a lost response rather than starting another logical run', async () => {
     request.mockRejectedValueOnce(new Error('connection lost'))
     await expect(submitManaged('/execute', {}, 'task:1')).rejects.toThrow('connection lost')

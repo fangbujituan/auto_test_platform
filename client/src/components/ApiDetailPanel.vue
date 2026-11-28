@@ -17,7 +17,7 @@
         </el-select>
         <span class="url-divider"></span>
         <el-select
-          v-if="prefixUrlOptions.length > 0 && !editableApi.base_url"
+          v-if="!isAbsoluteUrl && prefixUrlOptions.length > 0 && !editableApi.base_url"
           v-model="selectedPrefixUrlId"
           class="prefix-url-select"
           :style="{ width: prefixSelectWidth }"
@@ -41,7 +41,7 @@
           </el-option>
         </el-select>
         <input
-          v-else
+          v-else-if="!isAbsoluteUrl"
           v-model="editableApi.base_url"
           placeholder="基础URL"
           class="url-segment base-url"
@@ -54,15 +54,18 @@
           spellcheck="false"
         />
       </div>
-      <button class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing">
+      <button type="button" class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing" :aria-busy="testing">
         <span class="glass-send-inner">
           <el-icon v-if="!testing"><VideoPlay /></el-icon>
           <el-icon v-else class="is-loading-icon"><Loading /></el-icon>
-          <span>发送</span>
+          <span>{{ testing ? '发送中…' : '发送' }}</span>
         </span>
       </button>
-      <el-button size="large" @click="$emit('save')" :loading="saving">
-        <el-icon><Select /></el-icon> 保存
+      <el-button class="api-save-btn" size="large" @click="$emit('save')" :loading="saving">
+        <span class="api-save-inner">
+          <el-icon v-if="!saving"><Select /></el-icon>
+          <span>保存</span>
+        </span>
       </el-button>
     </div>
 
@@ -122,10 +125,10 @@
     <div class="api-params-section" :style="{ flexBasis: requestHeight + 'px', flexGrow: 0, flexShrink: 0 }">
       <el-tabs v-model="activeRequestTab" class="request-tabs">
         <el-tab-pane label="Params" name="params">
-          <key-value-editor ref="paramsEditorRef" v-model="editableApi.params" />
+          <key-value-editor ref="paramsEditorRef" v-model="editableApi.params" plain />
         </el-tab-pane>
         <el-tab-pane label="Headers" name="headers">
-          <key-value-editor ref="headersEditorRef" v-model="editableApi.headers" />
+          <key-value-editor ref="headersEditorRef" v-model="editableApi.headers" plain />
         </el-tab-pane>
         <el-tab-pane label="Body" name="body">
           <div class="body-type-selector">
@@ -135,8 +138,8 @@
               <el-radio label="raw">Raw</el-radio>
             </el-radio-group>
           </div>
-          <key-value-editor v-if="editableApi.body_type === 'form'" ref="bodyFormEditorRef" v-model="editableApi.body" />
-          <json-editor v-else v-model="editableApi.body" placeholder='{"key": "value"}' />
+          <key-value-editor v-if="editableApi.body_type === 'form'" ref="bodyFormEditorRef" v-model="editableApi.body" plain />
+          <json-editor v-else v-model="editableApi.body" placeholder='{"key": "value"}' plain />
         </el-tab-pane>
         <el-tab-pane label="前置脚本" name="pre-script" disabled>
           <el-empty description="功能开发中..." :image-size="60" />
@@ -156,15 +159,21 @@
     <div class="api-response-section">
       <div class="response-header">
         <span class="response-title">响应结果</span>
-        <el-tag :type="getStatusCodeType(responseData.statusCode)" size="large" class="status-code-tag">
-          {{ responseData.statusCode > 0 ? responseData.statusCode : '无 HTTP 响应' }}
-        </el-tag>
+        <div class="response-metrics">
+          <el-tag :type="getStatusCodeType(responseData.statusCode)" effect="plain" class="status-code-tag">
+            {{ responseData.statusCode > 0 ? responseData.statusCode : '无 HTTP 响应' }}
+          </el-tag>
+          <span class="response-duration" :title="responseTiming.label" :aria-label="`${responseTiming.label}：${responseTiming.text}`">
+            <el-icon><Clock /></el-icon>
+            {{ responseTiming.text }}
+          </span>
+        </div>
       </div>
       <div class="response-content">
         <el-tabs v-model="activeResponseTab" class="response-tabs">
           <el-tab-pane label="Body" name="body">
             <div v-if="responseData.info?.response || responseData.body !== undefined" class="response-body">
-              <pre class="json-view json-highlighted" v-html="highlightJson(responseData.bodyRaw ?? responseData.body)"></pre>
+              <response-body-viewer :text="responseBodyText" :json="isJsonResponse" />
             </div>
             <el-empty v-else description="暂无响应数据，点击发送按钮测试接口" :image-size="80" />
           </el-tab-pane>
@@ -180,7 +189,7 @@
                 <el-descriptions-item label="状态码">
                   <el-tag :type="getStatusCodeType(responseData.statusCode)" size="small">{{ responseData.statusCode }}</el-tag>
                 </el-descriptions-item>
-                <el-descriptions-item label="耗时">{{ responseData.duration || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="耗时"><span :title="responseTiming.label">{{ responseTiming.text }}</span></el-descriptions-item>
                 <el-descriptions-item label="响应大小">{{ formatSize(responseData.size) }}</el-descriptions-item>
                 <el-descriptions-item label="时间">{{ responseData.timestamp || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="验证结论">{{ responseData.info?.verdict || '未验证' }}</el-descriptions-item>
@@ -218,14 +227,17 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { VideoPlay, Select, FolderOpened, Clock, RefreshRight, ArrowRight, Loading } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'
 import JsonEditor from './JsonEditor.vue'
+import { formatResponseBody } from '../utils/responseBody'
 import {
   getRequestTab, setRequestTab,
   getResponseTab, setResponseTab,
 } from './_apiPanelState'
+
+const ResponseBodyViewer = defineAsyncComponent(() => import('./ResponseBodyViewer.vue'))
 
 // 父组件用 :key="activeTabId" 切换接口时，本组件实例会被销毁重建。
 // 由 _apiPanelState 模块按 apiId 维护每个接口自己的 tab 选择：
@@ -245,6 +257,8 @@ const props = defineProps({
 })
 
 defineEmits(['send', 'save', 'update:folderId'])
+
+const isAbsoluteUrl = computed(() => /^https?:\/\//i.test((props.editableApi.path || '').trim()))
 
 // 前置 URL 下拉选项
 const prefixUrlOptions = computed(() => {
@@ -365,6 +379,20 @@ const getStatusCodeType = (code) => {
   return 'info'
 }
 
+const formatDurationMs = (ms) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`
+const isDuration = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const responseTiming = computed(() => {
+  const elapsedMs = props.responseData.info?.response?.elapsed_ms
+  if (isDuration(elapsedMs)) return { text: formatDurationMs(elapsedMs), label: 'HTTP 响应耗时' }
+  const seconds = props.responseData.info?.duration
+  if (isDuration(seconds)) return { text: formatDurationMs(seconds * 1000), label: '请求执行耗时' }
+  const fallback = props.responseData.duration
+  return {
+    text: isDuration(fallback) ? formatDurationMs(fallback * 1000) : (fallback || '—'),
+    label: '总等待耗时'
+  }
+})
+
 const getMethodTagType = (method) => {
   const map = { GET: 'success', POST: 'primary', PUT: 'warning', DELETE: 'danger', PATCH: 'info' }
   return map[method] || 'info'
@@ -373,6 +401,7 @@ const getMethodTagType = (method) => {
 const buildFullUrl = () => {
   const base = resolvedBaseUrl.value || ''
   const path = props.editableApi.path || ''
+  if (isAbsoluteUrl.value) return path.trim()
   if (!base && !path) return '-'
   if (base && !base.endsWith('/') && path && !path.startsWith('/')) return `${base}/${path}`
   return `${base}${path}`
@@ -386,159 +415,15 @@ const formatSize = (bytes) => {
   return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
 }
 
-// ── JSON 语法高亮（浏览器 DevTools 风格）──
-const escapeHtml = (str) => {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-// 格式化 JSON 字符串，保持原始 key 顺序（不经过 parse → stringify）
-const formatJsonPreserveOrder = (jsonStr) => {
-  let result = ''
-  let indent = 0
-  let inString = false
-  let escaped = false
-  const INDENT = '  '
-
-  for (let i = 0; i < jsonStr.length; i++) {
-    const ch = jsonStr[i]
-
-    if (escaped) {
-      result += ch
-      escaped = false
-      continue
-    }
-
-    if (ch === '\\' && inString) {
-      result += ch
-      escaped = true
-      continue
-    }
-
-    if (ch === '"') {
-      inString = !inString
-      result += ch
-      continue
-    }
-
-    if (inString) {
-      result += ch
-      continue
-    }
-
-    // 跳过原始空白
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue
-
-    if (ch === '{' || ch === '[') {
-      result += ch
-      // 向前看是否紧跟关闭符
-      let next = i + 1
-      while (next < jsonStr.length && /\s/.test(jsonStr[next])) next++
-      if ((ch === '{' && jsonStr[next] === '}') || (ch === '[' && jsonStr[next] === ']')) {
-        result += ch === '{' ? '}' : ']'
-        i = next
-        continue
-      }
-      indent++
-      result += '\n' + INDENT.repeat(indent)
-    } else if (ch === '}' || ch === ']') {
-      indent--
-      result += '\n' + INDENT.repeat(indent) + ch
-    } else if (ch === ',') {
-      result += ',\n' + INDENT.repeat(indent)
-    } else if (ch === ':') {
-      result += ': '
-    } else {
-      result += ch
-    }
+const responseBodyText = computed(() => formatResponseBody(props.responseData.bodyRaw ?? props.responseData.body))
+const isJsonResponse = computed(() => {
+  try {
+    JSON.parse(responseBodyText.value)
+    return true
+  } catch {
+    return false
   }
-  return result
-}
-
-const highlightJson = (body) => {
-  let raw
-  if (typeof body === 'string') {
-    // 优先使用原始文本，仅做缩进格式化（保持字段顺序）
-    try {
-      // 用 JSON.parse 的 reviver 无法保序，所以直接用正则缩进原始文本
-      // 先验证是合法 JSON，再手动格式化保持原始 key 顺序
-      JSON.parse(body) // 仅验证
-      raw = formatJsonPreserveOrder(body)
-    } catch {
-      return escapeHtml(body)
-    }
-  } else if (typeof body === 'object') {
-    // 已经被 parse 过的对象，只能用 stringify（顺序可能已变）
-    raw = JSON.stringify(body, null, 2)
-  } else {
-    return escapeHtml(String(body))
-  }
-
-  // 逐行着色，避免跨 token 误匹配
-  return raw.split('\n').map(line => {
-    // key: string value
-    if (/^\s*".*":\s*"/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")(,?)$/,
-        '$1<span class="json-key">$2</span>$3<span class="json-string">$4</span>$5'
-      )
-    }
-    // key: number value
-    if (/^\s*".*":\s*-?\d/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(,?)$/,
-        '$1<span class="json-key">$2</span>$3<span class="json-number">$4</span>$5'
-      )
-    }
-    // key: boolean
-    if (/^\s*".*":\s*(true|false)/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)(true|false)(,?)$/,
-        '$1<span class="json-key">$2</span>$3<span class="json-boolean">$4</span>$5'
-      )
-    }
-    // key: null
-    if (/^\s*".*":\s*null/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)(null)(,?)$/,
-        '$1<span class="json-key">$2</span>$3<span class="json-null">$4</span>$5'
-      )
-    }
-    // key: object/array (只高亮 key)
-    if (/^\s*".*":\s*[\[{]/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(\s*:\s*)/,
-        '$1<span class="json-key">$2</span>$3'
-      )
-    }
-    // 数组中的纯 string 值
-    if (/^\s*"(?:\\.|[^"\\])*"\s*,?\s*$/.test(line) && !/^\s*".*"\s*:/.test(line)) {
-      return line.replace(
-        /^(\s*)("(?:\\.|[^"\\])*")(,?)$/,
-        '$1<span class="json-string">$2</span>$3'
-      )
-    }
-    // 数组中的纯 number
-    if (/^\s*-?\d+/.test(line)) {
-      return line.replace(
-        /^(\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(,?)$/,
-        '$1<span class="json-number">$2</span>$3'
-      )
-    }
-    // 数组中的 boolean / null
-    line = line.replace(/^(\s*)(true|false)(,?)$/, '$1<span class="json-boolean">$2</span>$3')
-    line = line.replace(/^(\s*)(null)(,?)$/, '$1<span class="json-null">$2</span>$3')
-    return line
-  }).join('\n')
-}
-
-const formatResponseBody = (body) => {
-  if (typeof body === 'string') {
-    try { return JSON.stringify(JSON.parse(body), null, 2) } catch { return body }
-  } else if (typeof body === 'object') {
-    return JSON.stringify(body, null, 2)
-  }
-  return String(body)
-}
+})
 
 const resetEditors = () => {
   if (paramsEditorRef.value) paramsEditorRef.value.resetInitialization()
@@ -556,6 +441,10 @@ defineExpose({ resetEditors })
   flex-direction: column;
   overflow: hidden;
   padding: 16px;
+  font-family: var(--api-font-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
 }
 
 .api-request-bar {
@@ -568,11 +457,12 @@ defineExpose({ resetEditors })
 .url-container {
   display: flex;
   align-items: center;
-  background: #f5f7fa;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
   height: 40px;
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   transition: border-color 0.2s;
 }
@@ -594,6 +484,18 @@ defineExpose({ resetEditors })
   padding-left: 12px;
 }
 
+/* Select v2 uses its own wrapper; only the request row has an outer border. */
+.method-select :deep(.el-select__wrapper),
+.prefix-url-select :deep(.el-select__wrapper) {
+  box-shadow: none;
+  background: transparent;
+  border-radius: 0;
+  min-height: 38px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+
 .url-divider {
   width: 1px;
   height: 20px;
@@ -606,10 +508,10 @@ defineExpose({ resetEditors })
   outline: none;
   background: transparent;
   height: 100%;
-  font-size: 14px;
-  color: #303133;
+  font-size: 13px;
+  color: var(--el-text-color-primary);
   padding: 0 10px;
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
 }
 
 .url-segment::placeholder {
@@ -618,14 +520,15 @@ defineExpose({ resetEditors })
 
 .base-url {
   width: 200px;
-  flex-shrink: 0;
-  border-right: 1px dashed #dcdfe6;
+  min-width: 80px;
+  flex-shrink: 1;
+  border-right: 1px solid var(--el-border-color-lighter);
 }
 
 /* 前置 URL 下拉选择器 */
 .prefix-url-select {
   flex-shrink: 0;
-  border-right: 1px dashed #dcdfe6;
+  border-right: 1px solid var(--el-border-color-lighter);
   min-width: 140px;
   max-width: 400px;
 }
@@ -639,9 +542,15 @@ defineExpose({ resetEditors })
 }
 
 :deep(.prefix-url-select .el-input__inner) {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
   color: #409eff;
+}
+
+.prefix-url-select :deep(.el-select__selected-item) {
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
+  font-size: 13px;
+  font-weight: 400;
 }
 
 :deep(.prefix-url-select .el-select__suffix) {
@@ -649,11 +558,8 @@ defineExpose({ resetEditors })
 }
 
 .prefix-url-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: #909399;
-  background: #f0f2f5;
-  padding: 1px 5px;
-  border-radius: 3px;
   white-space: nowrap;
 }
 
@@ -666,7 +572,7 @@ defineExpose({ resetEditors })
 }
 
 .prefix-url-value {
-  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
   color: #303133;
 }
@@ -689,6 +595,7 @@ defineExpose({ resetEditors })
   gap: 6px;
   flex-shrink: 0;
   flex-wrap: wrap;
+  padding: 10px 0 4px;
 }
 
 .api-name-input { width: auto; min-width: 120px; max-width: 260px; }
@@ -697,6 +604,23 @@ defineExpose({ resetEditors })
   width: auto;
   min-width: 160px;
   flex-shrink: 0;
+}
+
+.folder-select :deep(.el-select__wrapper) {
+  box-shadow: none;
+  background: transparent;
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.folder-select :deep(.el-select__wrapper:hover) {
+  background: var(--el-fill-color-light);
+}
+
+.folder-select :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
 }
 
 /* 目录选择器：彻底去掉边框和背景框 */
@@ -719,10 +643,6 @@ defineExpose({ resetEditors })
 
 :deep(.folder-select .el-input__prefix .el-icon) {
   color: #409eff;
-}
-
-:deep(.folder-select .el-select__suffix) {
-  display: none;
 }
 
 /* 接口名：去掉下划线，纯文本风格 */
@@ -759,19 +679,19 @@ defineExpose({ resetEditors })
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 14px;
+  font-size: 12px;
   color: #909399;
   white-space: nowrap;
 }
 
 .meta-info .el-icon {
-  font-size: 14px;
+  font-size: 12px;
   color: #909399;
 }
 
 .meta-value {
-  color: #000;
-  font-weight: 700;
+  color: var(--el-text-color-secondary);
+  font-weight: 400;
 }
 
 /* 状态标识 */
@@ -779,9 +699,9 @@ defineExpose({ resetEditors })
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 14px;
-  padding: 2px 10px;
-  border-radius: 10px;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
   cursor: pointer;
   transition: all 0.2s;
   user-select: none;
@@ -797,7 +717,7 @@ defineExpose({ resetEditors })
 
 .status-badge.status-enabled {
   color: #67c23a;
-  background: #f0f9eb;
+  background: transparent;
 }
 
 .status-badge.status-enabled .status-indicator {
@@ -810,7 +730,7 @@ defineExpose({ resetEditors })
 
 .status-badge.status-disabled {
   color: #f56c6c;
-  background: #fef0f0;
+  background: transparent;
 }
 
 .status-badge.status-disabled .status-indicator {
@@ -844,23 +764,21 @@ defineExpose({ resetEditors })
 }
 
 .desc-label {
-  font-size: 13px;
+  font-size: 12px;
   color: #909399;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .desc-divider {
-  flex: 1;
-  height: 1px;
-  background: #e4e7ed;
+  display: none;
 }
 
 .desc-content {
   margin-top: 8px;
 }
 
-.method-option { font-weight: 600; }
+.method-option { font-size: 14px; font-weight: 400; }
 .method-get { color: #67c23a; }
 .method-post { color: #409eff; }
 .method-put { color: #e6a23c; }
@@ -869,7 +787,7 @@ defineExpose({ resetEditors })
 
 :deep(.method-select .el-input__inner),
 :deep(.method-select .el-select__selected-item),
-:deep(.method-select .el-select__placeholder) { font-weight: 600 !important; }
+:deep(.method-select .el-select__placeholder) { font-weight: 400 !important; }
 
 :deep(.method-select-get .el-input__inner),
 :deep(.method-select-get .el-select__selected-item),
@@ -893,22 +811,42 @@ defineExpose({ resetEditors })
 
 .api-params-section {
   min-height: 120px; display: flex; flex-direction: column;
-  border: 1px solid #e4e7ed; border-radius: 4px; overflow: hidden;
+  overflow: hidden;
 }
 
 .request-tabs {
   flex: 1; display: flex; flex-direction: column; overflow: hidden;
 }
-.request-tabs :deep(.el-tabs__header) { padding-left: 12px; flex-shrink: 0; }
-.request-tabs :deep(.el-tabs__content) { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; }
+.request-tabs :deep(.el-tabs__header) { margin: 0; flex-shrink: 0; }
+.request-tabs :deep(.el-tabs__content) { flex: 1; overflow: auto; padding: 10px 0 0; display: flex; flex-direction: column; }
 .request-tabs :deep(.el-tab-pane) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
 .body-type-selector { margin-bottom: 12px; flex-shrink: 0; }
 
+.body-type-selector :deep(.el-radio__label) { font-size: 14px; font-weight: 400; }
+
+.request-tabs :deep(.el-tabs__item),
+.response-tabs :deep(.el-tabs__item) {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--el-text-color-regular);
+}
+
+.request-tabs :deep(.el-tabs__item.is-active),
+.response-tabs :deep(.el-tabs__item.is-active) {
+  color: var(--el-color-primary);
+  font-weight: 500;
+}
+
+.request-tabs :deep(.el-tabs__item.is-disabled) { color: var(--el-text-color-placeholder); }
+.request-tabs :deep(.el-tabs__nav-wrap::after),
+.response-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; }
+
 /* 可拖拽分割条 */
 .resize-handle {
   flex-shrink: 0;
-  height: 6px;
+  height: 12px;
+  margin: 4px -16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -920,30 +858,36 @@ defineExpose({ resetEditors })
 
 .resize-handle:hover .resize-handle-bar,
 .resize-handle:active .resize-handle-bar {
-  background: #409eff;
-  height: 4px;
-  width: 80%;
+  background: #a5abb4;
 }
 
 .resize-handle-bar {
-  width: 36px;
-  height: 2px;
-  border-radius: 1px;
-  background: #dcdfe6;
-  transition: all 0.2s;
+  width: 100%;
+  height: 4px;
+  background: #c9cdd3;
+  transition: background-color 0.2s;
 }
 
 .api-response-section {
   flex: 1; min-height: 0; display: flex; flex-direction: column;
-  border: 1px solid #e4e7ed; border-radius: 4px; overflow: hidden;
+  overflow: hidden;
 }
 
 .response-header {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 4px 16px; background: #f5f7fa; border-bottom: 1px solid #e4e7ed;
+  padding: 8px 0 0;
 }
-.response-title { font-size: 14px; font-weight: 600; color: #303133; }
-.status-code-tag { font-size: 14px; font-weight: 600; }
+.response-title { font-size: 14px; font-weight: 500; color: var(--el-text-color-primary); }
+.response-metrics { display: flex; align-items: center; gap: 12px; }
+.status-code-tag {
+  height: 24px; padding: 0 8px; border-radius: 4px;
+  font-size: 12px; font-weight: 400;
+  border: 1px solid var(--el-tag-border-color); background: transparent;
+}
+.response-duration {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums;
+}
 
 .response-content {
   flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
@@ -951,8 +895,8 @@ defineExpose({ resetEditors })
 .response-tabs {
   flex: 1; display: flex; flex-direction: column; overflow: hidden;
 }
-.response-tabs :deep(.el-tabs__header) { padding-left: 12px; }
-.response-tabs :deep(.el-tabs__content) { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; }
+.response-tabs :deep(.el-tabs__header) { margin: 0; }
+.response-tabs :deep(.el-tabs__content) { flex: 1; overflow: auto; padding: 10px 0 0; display: flex; flex-direction: column; }
 .response-tabs :deep(.el-tab-pane) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
 .response-body {
@@ -970,31 +914,14 @@ defineExpose({ resetEditors })
 }
 
 .json-view {
-  background: #f5f7fa; padding: 12px; border-radius: 4px;
-  font-family: 'Courier New', monospace; font-size: 13px; line-height: 1.6;
-  color: #303133; flex: 1; overflow: auto; margin: 0;
+  background: transparent; padding: 8px 0;
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace); font-size: 13px; line-height: 20px;
+  color: var(--el-text-color-primary); flex: 1; overflow: auto; margin: 0;
   white-space: pre-wrap; word-break: break-all;
 }
 
-/* 浏览器 DevTools 风格 JSON 语法高亮 */
-.json-highlighted :deep(.json-key) {
-  color: #881391;
-}
-.json-highlighted :deep(.json-string) {
-  color: #c41a16;
-}
-.json-highlighted :deep(.json-number) {
-  color: #1c00cf;
-}
-.json-highlighted :deep(.json-boolean) {
-  color: #0d22aa;
-}
-.json-highlighted :deep(.json-null) {
-  color: #808080;
-}
-
 .info-url {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
   color: #303133;
   word-break: break-all;
@@ -1005,8 +932,8 @@ defineExpose({ resetEditors })
 }
 
 .info-block-title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   color: #606266;
   margin-bottom: 6px;
 }
@@ -1022,7 +949,7 @@ defineExpose({ resetEditors })
   outline: none;
   flex-shrink: 0;
   /* 玻璃底色 */
-  background: linear-gradient(135deg, rgba(60, 130, 246, 0.72), rgba(100, 160, 255, 0.60));
+  background: linear-gradient(135deg, #409eff, #79bbff);
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   /* 内发光边框 */
@@ -1033,6 +960,11 @@ defineExpose({ resetEditors })
     0 0 0 0.5px rgba(255, 255, 255, 0.25);
   transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   overflow: hidden;
+}
+
+.glass-send-btn:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 3px;
 }
 
 /* 顶部高光条 */
@@ -1079,7 +1011,7 @@ defineExpose({ resetEditors })
 
 /* Hover */
 .glass-send-btn:hover {
-  background: linear-gradient(135deg, rgba(60, 130, 246, 0.85), rgba(100, 160, 255, 0.75));
+  background: linear-gradient(135deg, #53a8ff, #8cc5ff);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.50),
     inset 0 -1px 1px rgba(0, 0, 0, 0.08),
@@ -1090,7 +1022,7 @@ defineExpose({ resetEditors })
 
 /* Active / Press */
 .glass-send-btn:active {
-  background: linear-gradient(135deg, rgba(45, 110, 220, 0.80), rgba(80, 140, 240, 0.68));
+  background: linear-gradient(135deg, #337ecc, #66b1ff);
   box-shadow:
     inset 0 2px 4px rgba(0, 0, 0, 0.15),
     inset 0 -1px 1px rgba(255, 255, 255, 0.10),
@@ -1118,4 +1050,29 @@ defineExpose({ resetEditors })
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* Match the original send button shape without changing save colors. */
+.api-save-btn {
+  height: 40px;
+  padding: 0 22px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.api-save-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.api-save-inner .el-icon {
+  font-size: 16px;
+}
+
+.api-save-btn :deep(.el-icon + span) {
+  margin-left: 0;
+}
+
 </style>

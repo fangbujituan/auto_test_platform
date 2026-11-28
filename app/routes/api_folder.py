@@ -364,6 +364,7 @@ class FolderTreeView(MethodView):
             'method': api.method,
             'path': api.path,
             'base_url': api.base_url,
+            'prefix_url_id': api.prefix_url_id,
             'folder_id': api.folder_id,
             'category': api.category,
             'status': api.status,

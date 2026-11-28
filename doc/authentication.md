@@ -120,7 +120,10 @@ ATP 登出目前只撤销本应用会话，不表示退出身份供应商的全�
 
 回切 `local` 时再次递增 epoch，完整停止旧实例或切流，不允许混合模式滚动承接请求。保留身份绑定和数据；SSO 专属账号没有本地密码，必须通过受控管理命令设置后才能使用密码登录。不得回退到接受 mock token 的旧代码。
 
+先按完整平台安装入口 `pip install -r requirements.txt` 准备运行环境，再额外安装测试依赖。`requirements-engine-host.txt` 只是平台运行依赖子集，不包含 pytest。
+
 ```sh
+venv/bin/python -m pip install -r requirements-engine-test.txt
 venv/bin/python -m pytest app/tests/test_auth_session.py app/tests/test_auth_sso.py app/tests/test_auth_permissions.py -q
 cd client
 npx vitest run

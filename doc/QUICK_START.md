@@ -39,6 +39,12 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
+这是完整平台运行依赖的统一入口，已包含 API 引擎核心和平台运行依赖子集，无需逐个安装分层文件。运行依赖不包含 pytest；开发或执行后端测试时，额外安装：
+
+```bash
+pip install -r requirements-engine-test.txt
+```
+
 ### 4. 配置数据库
 
 创建 MySQL 数据库：

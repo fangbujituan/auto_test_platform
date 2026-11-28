@@ -9,8 +9,9 @@
         @stay="loadTree(); loadCategories()"
       />
 
+      <div ref="apiWorkspaceRef" class="api-workspace">
       <!-- 中间接口列表栏 -->
-      <div class="middle-panel">
+      <div id="api-directory" class="middle-panel" :style="{ width: `${directoryWidth}px` }">
         <div class="panel-header">
           <el-input
             v-model="searchKeyword"
@@ -165,6 +166,28 @@
         </div>
       </div>
 
+      <div
+        class="directory-resizer"
+        :class="{ 'is-resizing': resizingDirectory }"
+        role="separator"
+        tabindex="0"
+        aria-label="调整接口目录宽度"
+        aria-orientation="vertical"
+        aria-controls="api-directory"
+        :aria-valuemin="directoryMinWidth"
+        :aria-valuemax="directoryMaxWidth"
+        :aria-valuenow="directoryWidth"
+        :aria-valuetext="`${directoryWidth} 像素`"
+        title="拖动调整目录宽度，双击恢复默认"
+        @pointerdown="startDirectoryResize"
+        @pointermove="moveDirectoryResize"
+        @pointerup="stopDirectoryResize"
+        @pointercancel="stopDirectoryResize"
+        @lostpointercapture="stopDirectoryResize"
+        @keydown="handleDirectoryResizeKey"
+        @dblclick="resetDirectoryWidth"
+      ></div>
+
       <!-- 右侧详情栏 -->
       <div class="right-panel">
         <!-- Tab 栏 -->
@@ -203,6 +226,7 @@
           @save="saveApiChanges"
           @update:folder-id="(val) => { activeTab.folderId = val }"
         />
+      </div>
       </div>
 
       <!-- 测试结果对话框 -->
@@ -452,6 +476,8 @@ import {
 } from '@element-plus/icons-vue'
 import { getFolderTree, createFolder, updateFolder, deleteFolder, initProjectFolders } from '../api/folder'
 import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest } from '../api/api'
+import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
+import { useApiDirectoryResize } from '../composables/useApiDirectoryResize'
 import MainLayout from '../components/MainLayout.vue'
 import ProjectSidebar from '../components/ProjectSidebar.vue'
 import ImportApiDialog from '../components/ImportApiDialog.vue'
@@ -467,6 +493,13 @@ const router = useRouter()
 
 const projectId = computed(() => parseInt(route.params.projectId))
 const projectName = computed(() => route.query.projectName || '项目详情')
+
+const apiWorkspaceRef = ref(null)
+const {
+  width: directoryWidth, minWidth: directoryMinWidth, maxWidth: directoryMaxWidth,
+  resizing: resizingDirectory, start: startDirectoryResize, move: moveDirectoryResize,
+  stop: stopDirectoryResize, reset: resetDirectoryWidth, keydown: handleDirectoryResizeKey,
+} = useApiDirectoryResize(apiWorkspaceRef)
 
 const loading = ref(false)
 const treeData = ref([])
@@ -1178,8 +1211,14 @@ const testApi = async () => {
     return
   }
   
-  testingApi.value = true
   const tab = activeTab.value
+  const targetNotice = getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
+  if (targetNotice) {
+    ElMessage.info(targetNotice)
+    return
+  }
+
+  testingApi.value = true
   try {
     const res = await testApiRequest(projectId.value, tab.rawId, {
       method: tab.editableApi.method,
@@ -1193,6 +1232,11 @@ const testApi = async () => {
       environment_id: currentEnvId.value || undefined
     })
     
+    if (res.data?.execution_status === 'not_executed') {
+      ElMessage.warning(res.data.error?.message || '未发送：请检查接口请求配置')
+      return
+    }
+
     testResult.value = res.data
     testResultDialogVisible.value = true
   } catch (error) {
@@ -1215,9 +1259,15 @@ const sendRequest = async () => {
     return
   }
   
+  const tab = activeTab.value
+  const targetNotice = getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
+  if (targetNotice) {
+    ElMessage.info(targetNotice)
+    return
+  }
+
   testingApi.value = true
   const startTime = Date.now()
-  const tab = activeTab.value
   
   try {
     const res = await testApiRequest(projectId.value, tab.rawId, {
@@ -1232,6 +1282,11 @@ const sendRequest = async () => {
       environment_id: currentEnvId.value || undefined
     })
     
+    if (res.data?.execution_status === 'not_executed') {
+      ElMessage.warning(res.data.error?.message || '未发送：请检查接口请求配置')
+      return
+    }
+
     const duration = ((Date.now() - startTime) / 1000).toFixed(2) + 's'
     
     if (res.data && res.data.response) {
@@ -1252,8 +1307,6 @@ const sendRequest = async () => {
           body: tab.editableApi.body
         }
       }
-      if (res.data.gate === 'passed') ElMessage.success('验证通过')
-      else ElMessage.info('已收到响应，请查看验证结论')
     } else if (res.data && res.data.error) {
       // 请求发出但连接失败等错误
       tab.responseData = {
@@ -1520,21 +1573,70 @@ const formatResponseBody = (body) => {
 
 <style scoped>
 .project-detail-layout {
+  --api-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --api-font-mono: 'SFMono-Regular', Menlo, Consolas, monospace;
   display: flex;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   background: var(--el-bg-color-page);
+  font-family: var(--api-font-ui);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.api-workspace {
+  display: flex;
+  flex: 1;
+  /* At very narrow viewport widths, scroll instead of violating the 240px/50% limits. */
+  min-width: 480px;
+  min-height: 0;
 }
 
 /* 中间栏 */
 .middle-panel {
-  width: 350px;
+  flex-shrink: 0;
+  min-width: 240px;
+  max-width: 50%;
+  box-sizing: border-box;
   background: var(--el-bg-color);
-  border-right: 1px solid var(--el-border-color-light);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.directory-resizer {
+  position: relative;
+  flex: 0 0 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: var(--el-bg-color);
+  outline: none;
+}
+
+.directory-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--el-border-color-light);
+  transition: background-color 0.15s;
+}
+
+.directory-resizer:hover,
+.directory-resizer:focus-visible,
+.directory-resizer.is-resizing {
+  background: var(--el-color-primary-light-9);
+}
+
+.directory-resizer:hover::after,
+.directory-resizer:focus-visible::after,
+.directory-resizer.is-resizing::after {
+  background: var(--el-color-primary);
 }
 
 .panel-header {
@@ -1583,11 +1685,12 @@ const formatResponseBody = (body) => {
 .tree-container {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
+  padding: 4px 0;
 }
 
 .tree-node {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1599,28 +1702,41 @@ const formatResponseBody = (body) => {
   align-items: center;
   gap: 8px;
   flex: 1;
+  min-width: 0;
   overflow: hidden;
 }
 
 .node-icon {
   flex-shrink: 0;
   color: var(--el-text-color-secondary);
+  font-size: 14px;
 }
 
 .folder-icon {
-  color: var(--el-color-primary);
+  color: var(--el-text-color-secondary);
 }
 
 .case-icon {
-  color: var(--el-color-success);
+  color: var(--el-text-color-secondary);
 }
 
 .method-tag {
   flex-shrink: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--api-font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .node-label {
+  min-width: 0;
   font-size: 14px;
+  font-weight: 400;
   color: var(--el-text-color-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1630,6 +1746,7 @@ const formatResponseBody = (body) => {
 
 .node-count {
   font-size: 12px;
+  font-weight: 400;
   color: var(--el-text-color-secondary);
   margin-left: 8px;
   flex-shrink: 0;
@@ -1637,35 +1754,40 @@ const formatResponseBody = (body) => {
 
 .node-actions {
   opacity: 0;
-  transition: opacity 0.3s;
+  transition: opacity 0.15s;
 }
 
-.tree-node:hover .node-actions {
+.tree-node:hover .node-actions,
+.tree-node:focus-within .node-actions {
   opacity: 1;
 }
 
 .action-icon {
   cursor: pointer;
   color: var(--el-text-color-secondary);
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .action-icon:hover {
-  color: var(--el-color-primary);
+  color: var(--el-text-color-regular);
 }
 
-:deep(.el-tree-node__content) {
-  height: 30px;
+.tree-container :deep(.el-tree-node__content) {
+  height: 32px;
   padding: 0 8px;
+  border-radius: 0;
 }
 
-:deep(.el-tree-node__content:hover) {
+.tree-container :deep(.el-tree-node__content:hover) {
   background-color: var(--el-fill-color-light);
 }
 
-:deep(.el-tree-node.is-current > .el-tree-node__content) {
-  background-color: #ecf5ff;
-  color: var(--el-color-primary);
+.tree-container :deep(.el-tree-node.is-current > .el-tree-node__content) {
+  background-color: var(--el-color-primary-light-9);
+}
+
+.tree-container :deep(.el-tree-node__expand-icon:not(.is-leaf)) {
+  color: var(--el-text-color-secondary);
 }
 
 /* 缩进交回 el-tree 默认（indent=16，inline padding-left 加在 .el-tree-node__content 上）。
@@ -1885,13 +2007,6 @@ const formatResponseBody = (body) => {
 
 .path-mini {
   flex: 1;
-}
-
-/* 响应式 */
-@media (max-width: 1200px) {
-  .middle-panel {
-    width: 300px;
-  }
 }
 
 </style>

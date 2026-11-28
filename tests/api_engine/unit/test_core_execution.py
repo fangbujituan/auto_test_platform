@@ -5,6 +5,7 @@ import pytest
 
 from app.engine.api_engine import ApiEngine
 from app.engine.api_engine.context import ExecutionContext
+from app.engine.api_engine.exceptions import InvalidRequestSpecError
 from app.engine.api_engine.results import RequestRecord, ResponseRecord
 from app.engine.api_engine.runtime import RunControl
 
@@ -46,6 +47,75 @@ def test_unknown_second_check_prevents_first_request():
     transport=FakeTransport()
     with pytest.raises(Exception): execute([request(),request(assertions=[{'type':'not_installed'}])],transport)
     assert not transport.sent
+
+
+@pytest.mark.parametrize('mode', ['debug', 'verify'])
+@pytest.mark.parametrize('url,variables', [
+    ('/api/sprints', {}),
+    ('api/sprints?token=private-query-value', {}),
+    ('{{relative_path}}', {'relative_path': '/api/sprints'}),
+])
+def test_missing_base_url_is_precise_and_prevents_all_requests(mode, url, variables):
+    transport = FakeTransport()
+    engine = ApiEngine(http_client=transport, default_reporters=[])
+    payload = {'mode': mode, 'initial_variables': variables,
+               'requests': [request(), request(url=url, base_url='')]}
+    validation = engine.validate(payload)
+    assert validation['valid'] is False
+    error = validation['errors'][0]
+    assert error['code'] == 'missing_base_url'
+    assert error['field_path'] == 'requests[1].url'
+    assert 'absolute' in error['message'] and 'context prefix' in error['message']
+    assert 'private-query-value' not in json.dumps(validation)
+    with pytest.raises(InvalidRequestSpecError) as failure:
+        engine.run(payload)
+    assert failure.value.details['code'] == 'missing_base_url'
+    assert failure.value.details['field_path'] == 'requests[1].url'
+    assert 'private-query-value' not in str(failure.value)
+    assert transport.sent == []
+
+
+@pytest.mark.parametrize('step,options,context_options', [
+    (request(url='/api/sprints', base_url='https://example.test'), {}, {}),
+    (request(url='/api/sprints'), {'targets': [{'id': 'test', 'base_url': 'https://example.test'}]}, {}),
+    (request(url='/api/sprints', prefix_url_id=7), {}, {'prefix_urls': {'7': 'https://example.test'}}),
+    (request(url='/api/sprints'), {}, {'prefix_urls': {'default': 'https://example.test'}}),
+    (request(url='{{complete_url}}'), {'initial_variables': {'complete_url': 'https://example.test/api/sprints'}}, {}),
+    (request(url='/api/sprints', base_url='{{origin}}'), {}, {'project_variables': {'origin': 'https://example.test'}}),
+])
+def test_base_url_classification_follows_complete_resolution(step, options, context_options):
+    transport = FakeTransport()
+    engine = ApiEngine(http_client=transport, default_reporters=[])
+    context = ExecutionContext(**context_options)
+    payload = {'requests': [step], **options}
+    assert engine.validate(payload, context=context)['valid'] is True
+    assert transport.sent == []
+    result = engine.run(payload, context=context)
+    assert result.gate == 'passed'
+    assert [sent.url for sent in transport.sent] == ['https://example.test/api/sprints']
+
+
+@pytest.mark.parametrize('use_context', [False, True])
+@pytest.mark.parametrize('url', [
+    'ftp://example.test/api/sprints',
+    'file:///api/sprints',
+    'http:api/sprints',
+    '//example.test/api/sprints',
+    '///example.test/api/sprints',
+    'https://user:password@example.test/api/sprints',
+])
+def test_invalid_absolute_or_network_urls_are_not_missing_base(url, use_context):
+    transport = FakeTransport()
+    engine = ApiEngine(http_client=transport, default_reporters=[])
+    payload = {'requests': [request(url=url)]}
+    context = ExecutionContext() if use_context else None
+    validation = engine.validate(payload, context=context)
+    assert validation['valid'] is False
+    assert validation['errors'][0]['code'] == 'invalid_spec'
+    with pytest.raises(InvalidRequestSpecError) as failure:
+        engine.run(payload, context=context)
+    assert failure.value.details['code'] == 'invalid_spec'
+    assert transport.sent == []
 
 
 def test_zero_assertions_never_produces_quality_pass():

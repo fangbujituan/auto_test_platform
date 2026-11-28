@@ -273,7 +273,18 @@ def validate(spec, context=None):
                 url = path_url if path_url.startswith(('https://','http://')) else (target_base or request_base or '').rstrip('/')+'/'+path_url.lstrip('/')
                 if context and not url.startswith(('https://','http://')):
                     url = context.resolve_full_url(replace(req,url=path_url,base_url=request_base))
-                try: check_target(url,policy)
+                try:
+                    resolved = urlsplit(url)
+                    sources = (path_url, request_base or '', target_base or '')
+                    # Joining can hide an invalid scheme or network-path prefix.
+                    # Classify only unresolved relative addresses; malformed
+                    # absolute inputs keep the existing invalid_spec rejection.
+                    if (not resolved.scheme and not resolved.netloc
+                            and all(not urlsplit(value).scheme and not urlsplit(value).netloc
+                                    and not value.lstrip().startswith('//') for value in sources)):
+                        fail('An absolute HTTP(S) URL or an absolute base URL/context prefix is required',
+                             path+'.url', code='missing_base_url')
+                    check_target(url,policy)
                 except ValueError as exc: fail(str(exc),path+'.url')
         if req.poll:
             try: validate_poll(req.poll, context, request=req)

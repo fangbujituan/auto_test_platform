@@ -254,13 +254,18 @@ onUnmounted(() => {
 .api-tabs {
   display: flex;
   align-items: center;
-  background: var(--el-fill-color-light);
+  background: var(--el-bg-color);
   border-bottom: 1px solid var(--el-border-color-light);
+  height: 40px;
   min-height: 40px;
+  box-sizing: border-box;
   flex-shrink: 0;
-  padding: 4px 4px 0 4px;
-  gap: 2px;
+  padding: 0 4px;
+  gap: 0;
   overflow: hidden;
+  font-family: var(--api-font-ui);
+  font-size: 14px;
+  font-weight: 400;
 }
 
 .scroll-btn {
@@ -291,7 +296,7 @@ onUnmounted(() => {
   gap: 2px;
   flex-shrink: 0;
   margin-left: auto;
-  margin-bottom: 4px;
+  margin-bottom: 0;
   border: 1px solid var(--el-border-color);
   border-radius: 8px;
   padding: 2px 6px 2px 2px;
@@ -357,7 +362,9 @@ onUnmounted(() => {
   display: flex;
   overflow-x: auto;
   flex: 1;
-  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  gap: 0;
   scrollbar-width: none;
 }
 
@@ -369,34 +376,43 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 14px;
-  height: 34px;
+  padding: 0 12px;
+  height: 100%;
+  box-sizing: border-box;
   cursor: pointer;
   white-space: nowrap;
-  background: var(--el-fill-color);
-  border-radius: 8px 8px 0 0;
-  transition: all 0.2s;
-  font-size: 13px;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  transition: color 0.15s, border-color 0.15s;
+  font-size: 14px;
+  font-weight: 400;
   color: var(--el-text-color-regular);
   flex-shrink: 0;
   max-width: 200px;
 }
 
 .tab-item:hover {
-  background: var(--el-fill-color-dark);
+  color: var(--el-text-color-primary);
 }
 
 .tab-item.active {
-  background: var(--el-bg-color);
-  color: var(--el-text-color-primary);
+  border-bottom-color: var(--el-color-primary);
+  color: var(--el-color-primary);
   font-weight: 500;
-  box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .tab-method {
   flex-shrink: 0;
-  transform: scale(0.85);
-  border-radius: 4px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--api-font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .tab-new-icon {

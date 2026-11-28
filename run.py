@@ -5,10 +5,14 @@
 创建时间: 2026-01-13
 """
 import os
-from app.flask_app import create_app
-from app.utils.http_logging import SafeRequestHandler
 
-app = create_app()
+# multiprocessing spawn replays this file as __mp_main__ before invoking an
+# isolated engine operation. Only a web entrypoint may initialize the host.
+if __name__ != "__mp_main__":
+    from app.flask_app import create_app
+    from app.utils.http_logging import SafeRequestHandler
+
+    app = create_app()
 
 if __name__ == "__main__":
     # 仅在直接 `python run.py`（本地开发）时进入这里；

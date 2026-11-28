@@ -352,11 +352,17 @@ class ApiTestView(MethodView):
             )
             return jsonify({"code": 0, "data": _step_to_legacy_response(step)})
 
-        except host.HostError:
+        except host.HostError as exc:
+            errors = exc.details.get("errors", [])
+            if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
+                    and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
+                return _missing_api_target_response(errors[0])
             raise
         except LoaderError as exc:
             return jsonify({"code": 1, "message": exc.message}), 404
         except InvalidRequestSpecError as exc:
+            if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
+                return _missing_api_target_response(exc.details)
             return jsonify({
                 "code": 1,
                 "message": f"接口配置非法: {exc.message}",
@@ -387,6 +393,21 @@ _OVERRIDE_FIELDS = (
 )
 
 
+def _missing_api_target_response(details):
+    """A debug operation completed without sending a request; it did not pass."""
+    return jsonify({"code": 0, "data": {
+        "execution_status": "not_executed", "success": False, "passed": False,
+        "effective_mode": "debug", "verdict": "unverified", "gate": "blocked",
+        "request": None, "response": None, "duration": 0,
+        "assertions": [], "extracts": [], "warnings": [],
+        "error": {
+            "type": "configuration_error",
+            "message": "未发送：请填写基础 URL，或选择已配置前置 URL 的环境。",
+            "details": {key: details[key] for key in ("code", "phase", "field_path") if key in details},
+        },
+    }})
+
+
 def _extract_overrides(data: dict) -> dict:
     """从前端请求体里挑出会覆盖 apis 表字段的部分。"""
     overrides: dict = {}
@@ -402,22 +423,28 @@ def _step_to_legacy_response(step: StepResult) -> dict:
     保证字段名/类型完全一致：``success / request / response / error / duration / timestamp``，
     再附加引擎独有的 ``assertions / extracts / warnings / passed / run_id``。
     """
-    request_payload = step.request.to_dict() if step.request else {
+    from app.engine.api_engine.security import Redactor
+
+    # Keep the run's redaction context and JSON-safe byte representation when
+    # adapting real transport evidence to the legacy HTTP response.
+    redactor = getattr(step, "_redactor", None) or Redactor()
+    snapshot = redactor.sanitize(step.to_dict())
+    request_payload = snapshot["request"] if snapshot["request"] is not None else {
         "method": "", "url": "", "headers": {}, "params": {}, "body": None, "body_type": "json",
     }
 
     # 老 RequestFactory.execute 的 response 字段不含 elapsed_ms；为了向后兼容剔除掉
     response_payload = None
-    if step.response is not None:
-        response_payload = step.response.to_dict()
+    if snapshot["response"] is not None:
+        response_payload = dict(snapshot["response"])
         response_payload.pop("elapsed_ms", None)
 
     error_payload = None
-    if step.error:
-        error_payload = {"type": step.error_type, "message": step.error}
+    if snapshot["error"]:
+        error_payload = {"type": snapshot["error_type"], "message": snapshot["error"]}
 
     legacy = {
-        "success": step.error is None,
+        "success": snapshot["error"] is None,
         "request": request_payload,
         "response": response_payload,
         "error": error_payload,
@@ -425,9 +452,9 @@ def _step_to_legacy_response(step: StepResult) -> dict:
         "timestamp": step.started_at.strftime("%Y-%m-%d %H:%M:%S"),
         # === 新引擎能力字段（前端可选消费）===
         "passed": step.passed,
-        "assertions": [a.to_dict() for a in step.assertions],
-        "extracts": [e.to_dict() for e in step.extracts],
-        "warnings": list(step.warnings),
+        "assertions": snapshot["assertions"],
+        "extracts": snapshot["extracts"],
+        "warnings": snapshot["warnings"],
     }
     return legacy
 
