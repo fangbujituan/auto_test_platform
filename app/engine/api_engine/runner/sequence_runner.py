@@ -13,6 +13,7 @@ from ..assertions.base import AssertionRegistry
 from ..extractors.base import ExtractorRegistry
 from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
 from ..reporters._worker import _invoke_reporter
+from ..reporters.console_reporter import ConsoleReporter, _ASYNC_CONSOLE_CALLBACKS
 from ..http.custom import (transport_state, apply_transport_state, restore_transport,
                            clone_custom_transport, close_custom_transport)
 from .step_executor import StepExecutor
@@ -81,7 +82,15 @@ class SequenceRunner:
                     continue
                 try:
                     safe_payload = _redacted(payload,ctx.redactor)
-                    if getattr(reporter, 'bounded_host', False):
+                    if (type(reporter) is ConsoleReporter
+                            and hook in _ASYNC_CONSOLE_CALLBACKS
+                            and getattr(callback, '__func__', None) is _ASYNC_CONSOLE_CALLBACKS[hook]):
+                        # Only these unmodified built-ins perform bounded,
+                        # nonblocking enqueueing; logging handlers run elsewhere.
+                        ctx.control.check(cleanup=True)
+                        callback(safe_payload, report_ctx)
+                        ctx.control.check(cleanup=True)
+                    elif getattr(reporter, 'bounded_host', False):
                         # Host sinks isolate their own connection using this same hard budget.
                         host_ctx = SimpleNamespace(**vars(report_ctx), control=ctx.control)
                         callback(safe_payload, host_ctx)

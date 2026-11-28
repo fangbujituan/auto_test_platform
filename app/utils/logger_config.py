@@ -3,8 +3,8 @@
 
 设计要点
 --------
-- 仅在 **进程启动时** 调用一次 :func:`setup_logging`，配置 root logger
-  的控制台 + 按天文件双 handler。
+- 进程内有界队列接收普通日志，后台消费者写控制台和按天命名的文件。
+- setup_logging 幂等，fork 后按 PID 重建消费者，正常退出时限时排空。
 - 业务代码统一通过标准方式取 logger：``logging.getLogger(__name__)``。
 - 模块级常量 ``logger`` 仅为兼容历史用法保留（多处旧代码 ``from
   app.utils.logger_config import logger``）；新代码请直接用
@@ -26,6 +26,8 @@ import os
 import sys
 from datetime import datetime
 
+from app.utils.async_logging import AsyncQueueHandler, configure_async_logging, shutdown_async_logging
+
 # -----------------------------------------------------------------------------
 # 路径与文件名
 # -----------------------------------------------------------------------------
@@ -37,43 +39,33 @@ os.makedirs(LOG_DIR, exist_ok=True)
 LOG_FILE_NAME = datetime.now().strftime("info-%Y-%m-%d.log")
 LOG_FILE_PATH = os.path.join(LOG_DIR, LOG_FILE_NAME)
 
-# 防止重复初始化
-_logging_configured = False
+def _make_handlers():
+    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    file_handler = logging.FileHandler(LOG_FILE_PATH, encoding='utf-8', mode='a', delay=True)
+    console_handler = logging.StreamHandler(sys.stdout)
+    for handler in (file_handler, console_handler):
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(formatter)
+    return [file_handler, console_handler]
 
 
 def setup_logging() -> None:
-    """配置 root logger（控制台 + 当日文件）。
-
-    幂等：多次调用只会初始化一次。
-    """
-    global _logging_configured
-    if _logging_configured:
-        return
-
+    """一次配置队列；重复初始化、模块重载及 fork 不会叠加日志消费者。"""
+    configure_async_logging(handler_factory=_make_handlers)
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
-
-    # 清除已有 handler，避免重载场景下重复输出
-    for handler in root_logger.handlers[:]:
-        root_logger.removeHandler(handler)
+    removed = []
+    # Use logging's own reentrant, fork-safe lock for the check-and-install.
+    # Do not hold it while configuring the dispatcher or closing old sinks.
+    with logging._lock:
+        root_logger.setLevel(logging.INFO)
+        if not any(getattr(handler, '_atp_async_queue_handler', False) for handler in root_logger.handlers):
+            removed = root_logger.handlers[:]
+            for handler in removed:
+                root_logger.removeHandler(handler)
+            root_logger.addHandler(AsyncQueueHandler())
+    for handler in removed:
         if isinstance(handler, logging.FileHandler):
             handler.close()
-
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    )
-
-    file_handler = logging.FileHandler(LOG_FILE_PATH, encoding="utf-8", mode="a")
-    file_handler.setLevel(logging.INFO)
-    file_handler.setFormatter(formatter)
-    root_logger.addHandler(file_handler)
-
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(logging.INFO)
-    console_handler.setFormatter(formatter)
-    root_logger.addHandler(console_handler)
-
-    _logging_configured = True
 
 
 # 模块加载时自动配置（保持原有行为）
@@ -87,7 +79,7 @@ setup_logging()
 logger = logging.getLogger("automation_engine")
 
 
-__all__ = ["setup_logging", "logger", "LOG_DIR", "LOG_FILE_PATH"]
+__all__ = ["setup_logging", "shutdown_async_logging", "logger", "LOG_DIR", "LOG_FILE_PATH"]
 
 
 if __name__ == "__main__":
