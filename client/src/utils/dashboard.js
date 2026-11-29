@@ -14,6 +14,10 @@ export const bugLabels = {
   resolved: '已解决',
   closed: '已关闭',
   reopened: '重新打开',
+  on_hold: '暂挂',
+  invalid: '无效',
+  deferred: '延后修复',
+  terminated: '已终止',
 }
 export const number = (value) =>
   value == null ? '—' : Number(value).toLocaleString('zh-CN')

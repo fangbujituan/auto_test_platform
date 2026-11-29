@@ -7,6 +7,7 @@ from sqlalchemy import inspect, text
 from app.models.api_folder import ApiFolder
 from app.models.base import db
 from app.models.bug import Bug
+from app.models.bug_workbench import BugActivity
 from app.models.case import TestCase as ApiCase
 from app.models.project_member import ProjectMember
 from app.models.requirement import Requirement
@@ -78,6 +79,44 @@ def req_version(client, identifier=1):
     return client.get(f"/api/requirements/{identifier}").json["data"]["version"]
 
 
+def test_requirement_link_changes_invalidate_open_bug_edit_forms(app, client, links):
+    original = client.get('/api/projects/1/bugs/2').json['data']
+    payload = {'kind': 'bugs', 'ids': [2]}
+    linked = client.post('/api/requirements/1/relations', json=payload)
+    assert linked.status_code == 200 and linked.json['data']['changed'] == 1
+    after_link = client.get('/api/projects/1/bugs/2').json['data']
+    assert after_link['revision'] == original['revision'] + 1
+    assert after_link['related_requirements'][0]['id'] == 1
+    stale = client.put('/api/projects/1/bugs/2', json={'revision': original['revision'], 'related_requirement_ids': []})
+    assert stale.status_code == 409
+    replay = client.post('/api/requirements/1/relations', json=payload)
+    assert replay.json['data']['changed'] == 0
+    assert client.get('/api/projects/1/bugs/2').json['data']['revision'] == after_link['revision']
+    unlinked = client.delete('/api/requirements/1/relations', json=payload)
+    assert unlinked.status_code == 200 and unlinked.json['data']['changed'] == 1
+    assert client.get('/api/projects/1/bugs/2').json['data']['revision'] == after_link['revision'] + 1
+    with app.app_context():
+        changes = [row.changes[0] for row in BugActivity.query.filter_by(bug_id=2).order_by(BugActivity.id)]
+        assert changes == [
+            {'field': 'related_requirement_ids', 'before': [], 'after': [1]},
+            {'field': 'related_requirement_ids', 'before': [1], 'after': []},
+        ]
+
+
+def test_requirement_tracking_uses_all_new_bug_lifecycle_states(app, client, links):
+    states = ['open', 'in_progress', 'resolved', 'reopened', 'on_hold', 'deferred', 'closed', 'invalid', 'terminated']
+    with app.app_context():
+        for identifier, state in enumerate(states, 20):
+            db.session.add(Bug(id=identifier, title=state, status=state, project_id=1, reporter_id=1))
+            db.session.add(RequirementRelation(requirement_id=2, kind='bugs', target_id=identifier, creator_id=1))
+        db.session.commit()
+    response = client.get('/api/requirements/2/tracking')
+    assert response.status_code == 200, response.json
+    data = response.json['data']
+    assert data['summary']['open_bugs'] == 6
+    assert {row['status'] for row in data['bugs'] if row['is_open']} == set(states[:6])
+
+
 @pytest.mark.parametrize("endpoint", ["/api/test-cases", "/api/test-cases/tree/1", "/api/projects/1/bugs", "/api/projects/1/bugs/tree"])
 @pytest.mark.parametrize("value", ["", "0", "-1", "+1", "1.0", " 1", "01", "2147483648", "9" * 500, "²", "１", "1,2"])
 def test_requirement_filter_parameters_are_strict_ascii_and_bounded(client, links, endpoint, value):
@@ -115,7 +154,8 @@ def test_destination_trees_prune_empty_branches_and_preserve_linked_inactive_cas
     assert case_tree[0]["children"][0]["id"] == "folder_3"
     bug_tree = client.get("/api/projects/1/bugs/tree?requirement_id=1").json["data"]
     assert sorted(flatten(bug_tree, "bug")) == [1, 3]
-    assert [node["id"] for node in bug_tree] == ["folder_1", "folder_uncategorized"]
+    assert all(node["type"] == "bug" for node in bug_tree)
+    assert {node["raw_id"] for node in bug_tree} == {1, 3}
     assert client.get("/api/test-cases/tree/1?requirement_id=2").json["data"] == []
     assert client.get("/api/projects/1/bugs/tree?requirement_id=2").json["data"] == []
     baseline = client.get("/api/test-cases/tree/1").json["data"]

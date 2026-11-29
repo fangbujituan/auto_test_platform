@@ -17,7 +17,7 @@ from app.models.project_member import ProjectMember
 from app.models.role import Role, Permission
 from app.models.user import User
 from app.models.result import TestResult as Result
-from app.models.api_engine_run import ApiEngineStep, ApiEngineRun
+from app.models.api_engine_run import ApiEngineStep, ApiEngineRun, ApiEngineAttempt
 from app.routes.api import api_blp
 from app.routes.api_folder import folder_blp
 from app.routes.case import case_blp
@@ -161,6 +161,62 @@ def test_save_response_preserves_falsy_values_without_assertions(app, body):
         assert [rule.type for rule in spec.assertions] == ['status_code']
     cleared = client.put(f"{BASE}/{value['id']}", json={'save_response': False}, headers=headers)
     assert cleared.json['data']['response_snapshot'] is None
+
+
+def response_storage_counts(app):
+    with app.app_context():
+        return {model.__tablename__: model.query.count()
+                for model in (Api, Case, Result, ApiEngineRun, ApiEngineStep, ApiEngineAttempt)}
+
+
+@pytest.mark.parametrize('body', [False, 0, None, '', [], {}])
+def test_repeated_api_response_saves_replace_same_row_without_creating_history(app, body):
+    client, headers = client_for(app)
+    case_snapshot = {'status_code': 201, 'headers': {}, 'body': {'case': 'unchanged'}}
+    case = create(client, headers, save_response=True, response=case_snapshot)
+    path = '/api/projects/1/apis/1'
+    original = client.get(path).json['data']
+    counts = response_storage_counts(app)
+
+    for latest in ({'old': 'response'}, body, body):
+        response = client.put(path, json={'response_example': latest}, headers=headers)
+        assert response.status_code == 200, response.json
+        assert response.json['data']['id'] == original['id']
+        assert response.json['data']['created_at'] == original['created_at']
+        assert response.json['data']['response_example'] == latest
+        persisted = client.get(path).json['data']['response_example']
+        assert persisted == latest
+        assert type(persisted) is type(latest)
+        assert response_storage_counts(app) == counts
+
+    # Saving the API response must not replace a child case's independent example.
+    assert client.get(f"{BASE}/{case['id']}").json['data']['response_snapshot'] == case_snapshot
+
+
+@pytest.mark.parametrize('body', [False, 0, None, '', [], {}])
+def test_repeated_case_response_saves_replace_same_row_without_creating_history(app, body):
+    client, headers = client_for(app)
+    api_path = '/api/projects/1/apis/1'
+    client.put(api_path, json={'response_example': {'api': 'unchanged'}}, headers=headers)
+    case = create(client, headers)
+    path = f"{BASE}/{case['id']}"
+    counts = response_storage_counts(app)
+    latest = {'status_code': 202, 'headers': {'X-Trace': 'latest'}, 'body': body,
+              'body_raw': 'latest raw response', 'elapsed_ms': 27, 'size': 19}
+
+    for snapshot in ({'status_code': 200, 'headers': {}, 'body': {'old': 'response'}}, latest, latest):
+        response = client.put(path, json={'save_response': True, 'response': snapshot}, headers=headers)
+        assert response.status_code == 200, response.json
+        assert response.json['data']['id'] == case['id']
+        assert response.json['data']['created_at'] == case['created_at']
+        assert response.json['data']['response_snapshot'] == snapshot
+        persisted = client.get(path).json['data']['response_snapshot']
+        assert persisted == snapshot
+        assert type(persisted['body']) is type(snapshot['body'])
+        assert response_storage_counts(app) == counts
+
+    assert client.get(api_path).json['data']['response_example'] == {'api': 'unchanged'}
+    assert client.get(path).json['data']['request_overrides'] == {'body': {'quantity': 2}}
 
 
 @pytest.mark.parametrize('data', [{'save_response': True}, {'save_response': True, 'response': None},

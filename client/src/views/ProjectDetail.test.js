@@ -121,6 +121,166 @@ beforeEach(() => {
 })
 afterEach(() => { apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() }); vi.unstubAllGlobals() })
 
+describe('saving the latest response with the page save shortcut', () => {
+  function installResponseStorage() {
+    const api = tree[0].children[0]
+    api.response_example = { saved: 'original' }
+    const apiCase = { ...savedCase(1), response_snapshot: { status_code: 200, body: { saved: 'original' }, headers: {} } }
+    api.children.push(apiCase)
+    mocks.api.getApiCase.mockImplementation(async () => ({ data: { ...structuredClone(apiCase), id: 1 } }))
+    mocks.api.updateApi.mockImplementation(async (_project, id, payload) => {
+      Object.assign(api, structuredClone(payload))
+      return { data: { ...structuredClone(api), id } }
+    })
+    mocks.api.updateApiCase.mockImplementation(async (_project, _api, id, payload) => {
+      apiCase.name = payload.name
+      apiCase.request = { ...apiCase.request, ...structuredClone(payload.request) }
+      if (payload.save_response) apiCase.response_snapshot = structuredClone(payload.response)
+      return { data: { ...structuredClone(apiCase), id } }
+    })
+    return { api, apiCase }
+  }
+
+  function methods(type) {
+    return type === 'api'
+      ? { send: mocks.api.testApi, save: mocks.api.updateApi, payload: 2 }
+      : { send: mocks.api.testApiCase, save: mocks.api.updateApiCase, payload: 3 }
+  }
+
+  it.each([
+    ['api', 'metaKey'], ['api', 'ctrlKey'], ['api_case', 'metaKey'], ['api_case', 'ctrlKey'],
+  ])('overwrites the %s response with %s+S and restores the latest saved value', async (type, modifier) => {
+    installResponseStorage()
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab
+    const request = JSON.parse(JSON.stringify(resource.editableApi))
+    const method = methods(type)
+    expect(resource.modified).toBe(false)
+    for (const version of [1, 2]) {
+      const response = { status_code: 422, body: { version }, body_raw: `{"version":${version}}`,
+        headers: { 'content-type': 'application/json', 'x-response': String(version) }, size: 13, elapsed_ms: 12 }
+      method.send.mockResolvedValue({ data: { response } })
+      await page.click('[data-send]')
+      expect(resource.modified).toBe(true)
+      const unload = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(unload)
+      expect(unload.defaultPrevented).toBe(true)
+      const key = new KeyboardEvent('keydown', { key: 's', [modifier]: true, cancelable: true })
+      window.dispatchEvent(key)
+      await vi.waitFor(() => expect(resource.modified).toBe(false))
+      expect(key.defaultPrevented).toBe(true)
+      const payload = method.save.mock.calls.at(-1)[method.payload]
+      if (type === 'api') expect(payload.response_example).toEqual(response.body)
+      else expect(payload).toMatchObject({ request: {}, save_response: true, response })
+      expect(resource.editableApi).toEqual(request)
+      expect(resource.rawId).toBe(1)
+    }
+    expect(method.save).toHaveBeenCalledTimes(2)
+    expect(mocks.api.createApi).not.toHaveBeenCalled()
+    expect(mocks.api.createApiCase).not.toHaveBeenCalled()
+    page.state().closeTab(resource.id); await settle()
+    await page.click(`[data-node="${type}_1"]`)
+    expect(page.state().activeTab.responseData.body).toEqual({ version: 2 })
+    expect(page.state().activeTab.modified).toBe(false)
+    if (type === 'api_case') expect(page.state().activeTab.responseData).toMatchObject({
+      statusCode: 422, bodyRaw: '{"version":2}', headers: { 'x-response': '2' }, size: 13,
+    })
+    const reopened = await mountPage(page.router.currentRoute.value.fullPath)
+    expect(reopened.state().activeTab.responseData.body).toEqual({ version: 2 })
+  })
+
+  it.each([false, 0, '', null])('keeps a response body of %s when saving an API', async body => {
+    const storage = installResponseStorage()
+    const page = await mountPage('/projects/1?api_id=1')
+    mocks.api.testApi.mockResolvedValue({ data: { response: { status_code: 200, body, headers: {} } } })
+    await page.click('[data-send]')
+    await page.state().saveApiChanges(); await settle()
+    expect(mocks.api.updateApi.mock.calls[0][2]).toHaveProperty('response_example', body)
+    expect(storage.api.response_example).toBe(body)
+    const reopened = await mountPage('/projects/1?api_id=1')
+    expect(reopened.state().activeTab.responseData.body).toBe(body)
+  })
+
+  it.each(['api', 'api_case'])('keeps the stored %s response when saving only configuration or a transport error', async type => {
+    const storage = installResponseStorage()
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab
+    const method = methods(type)
+    resource.editableApi.name = '只修改名称'
+    await page.state().saveApiChanges(); await settle()
+    let payload = method.save.mock.calls.at(-1)[method.payload]
+    expect(payload).not.toHaveProperty(type === 'api' ? 'response_example' : 'save_response')
+    expect(payload).not.toHaveProperty('response')
+    method.send.mockRejectedValueOnce(new Error('Transport failed'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await page.click('[data-send]')
+      resource.editableApi.description = '仍可修改配置'
+      await page.state().saveApiChanges(); await settle()
+      payload = method.save.mock.calls.at(-1)[method.payload]
+      expect(payload).not.toHaveProperty(type === 'api' ? 'response_example' : 'save_response')
+      expect(payload).not.toHaveProperty('response')
+      expect(storage.api.response_example).toEqual({ saved: 'original' })
+      expect(storage.apiCase.response_snapshot.body).toEqual({ saved: 'original' })
+    } finally { log.mockRestore() }
+  })
+
+  it.each(['api', 'api_case'])('retains the unsaved %s response after a failed save and retries it', async type => {
+    installResponseStorage()
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab
+    const method = methods(type)
+    const response = { status_code: 200, body: { latest: true }, headers: {} }
+    method.send.mockResolvedValue({ data: { response } })
+    await page.click('[data-send]')
+    method.save.mockRejectedValueOnce(new Error('Save failed'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await page.state().saveApiChanges(); await settle()
+      expect(resource.modified).toBe(true)
+      expect(resource.responseData.body).toEqual({ latest: true })
+      await page.state().saveApiChanges(); await settle()
+      expect(resource.modified).toBe(false)
+      expect(method.save.mock.calls[1][method.payload]).toMatchObject(type === 'api'
+        ? { response_example: response.body } : { save_response: true, response })
+    } finally { log.mockRestore() }
+  })
+
+  it.each(['api', 'api_case'])('keeps a newer %s response dirty when an older save finishes on another tab', async type => {
+    installResponseStorage()
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3, name: '另一接口' })
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab, method = methods(type), pending = deferred()
+    const persist = method.save.getMockImplementation()
+    const first = { status_code: 200, body: { version: 1 }, headers: {} }
+    const second = { status_code: 201, body: { version: 2 }, headers: { 'x-latest': 'yes' } }
+    method.send.mockResolvedValueOnce({ data: { response: first } }).mockResolvedValueOnce({ data: { response: second } })
+    await page.click('[data-send]')
+    method.save.mockImplementationOnce((...args) => pending.promise.then(() => persist(...args)))
+    const saving = page.state().saveApiChanges()
+    await settle()
+    await page.click('[data-send]')
+    await page.click('[data-node="api_3"]')
+    const other = page.state().activeTab
+    pending.resolve(); await saving; await settle()
+    expect(page.state().activeTab).toBe(other)
+    expect(resource.responseData.body).toEqual({ version: 2 })
+    expect(resource.modified).toBe(true)
+    expect(other.modified).toBe(false)
+    expect(method.save.mock.calls[0][method.payload]).toMatchObject(type === 'api'
+      ? { response_example: first.body } : { save_response: true, response: first })
+    await page.click(`[data-tab="${type}_1"]`)
+    await page.state().saveApiChanges(); await settle()
+    expect(method.save.mock.calls[1][method.payload]).toMatchObject(type === 'api'
+      ? { response_example: second.body } : { save_response: true, response: second })
+    expect(resource.modified).toBe(false)
+  })
+})
+
 describe('shareable API resource URLs', () => {
   it.each([
     ['api', '?projectName=testProject&api_id=1'],

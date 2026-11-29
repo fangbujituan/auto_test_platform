@@ -17,7 +17,7 @@ from app.models.api import Api
 from app.models.api_folder import ApiFolder
 from app.models.automation import AutomationTask, AutomationTaskCase, TaskExecution, TaskExecutionDetail
 from app.models.base import db
-from app.models.bug import Bug
+from app.models.bug import Bug, BUG_STATUS_LABELS, BUG_UNFINISHED_STATUSES
 from app.models.case import TestCase
 from app.models.evaluation import Evaluation
 from app.models.project import Project
@@ -29,7 +29,7 @@ from app.models.test_case import TestCaseApiBinding, TestCaseManagement
 
 ALLOWED_DAYS = (7, 14, 30, 90)
 RESULT_STATUSES = ("passed", "failed", "error", "skipped", "unknown")
-OPEN_BUG_STATUSES = ("open", "in_progress", "reopened")
+OPEN_BUG_STATUSES = BUG_UNFINISHED_STATUSES
 
 
 def _number(value, digits=2):
@@ -314,7 +314,7 @@ def get_dashboard_overview(*, user_id, days=30, project_id=None, now=None):
                        "new_bug_count": _comparison(new_bug_count, previous_bug_count)},
         "execution_trend": trend, "execution_distribution": _distribution(distribution, RESULT_STATUSES),
         "bug_distribution": _distribution(_group_counts(bugs, Bug.status),
-                                          ("open", "in_progress", "reopened", "resolved", "closed")),
+                                          tuple(BUG_STATUS_LABELS)),
         "case_distribution": _distribution(_group_counts(cases, TestCaseManagement.case_status),
                                            ("草稿", "已评审", "已废弃")),
         "requirement_distribution": _distribution(_group_counts(requirements, Requirement.status),

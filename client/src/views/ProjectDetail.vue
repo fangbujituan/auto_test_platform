@@ -719,6 +719,7 @@ const isDeepEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 // 检查 tab 是否被修改
 const checkTabModified = (tab) => {
   if (tab.isNew) return true
+  if (tab.unsavedResponse != null) return true
   if (!tab._snapshot) return false
   if (tab.folderId !== tab._snapshotFolderId) return true
   return !isDeepEqual(tab.editableApi, tab._snapshot)
@@ -754,6 +755,7 @@ const openApiTab = (apiData, syncRoute = true) => {
     editableApi: JSON.parse(JSON.stringify(snapshot)),
     _snapshot: snapshot,
     _snapshotFolderId: apiData.folder_id,
+    unsavedResponse: null,
     responseData: type === 'api_case' ? buildResponseFromSnapshot(apiData.response_snapshot) : buildResponseFromExample(apiData.response_example),
     apiData // 保留原始数据引用
   })
@@ -775,6 +777,7 @@ const openNewTab = (folderId = null, editableOverride = null) => {
     editableApi: editableOverride || createEmptyApi(),
     _snapshot: null,
     _snapshotFolderId: null,
+    unsavedResponse: null,
     responseData: createEmptyResponse(),
     apiData: null
   })
@@ -793,9 +796,9 @@ const switchTab = (tabId) => {
   }
 }
 
-// 自动检测 editableApi 变化，更新 modified 标记
+// 请求配置和新收到的 HTTP 响应都参与未保存状态。
 watch(
-  () => openTabs.value.map(t => ({ editableApi: t.editableApi, folderId: t.folderId })),
+  () => openTabs.value.map(t => ({ editableApi: t.editableApi, folderId: t.folderId, unsavedResponse: t.unsavedResponse })),
   () => {
     for (const tab of openTabs.value) {
       tab.modified = checkTabModified(tab)
@@ -1450,6 +1453,7 @@ const sendRequest = async () => {
     const requestSnapshotUnavailable = requestInfo == null
     
     if (res.data && res.data.response) {
+      tab.unsavedResponse = cloneApiValue(res.data.response)
       tab.responseData = {
         responseSnapshot: cloneApiValue(res.data.response),
         statusCode: res.data.response.status_code ?? 0,
@@ -1465,6 +1469,7 @@ const sendRequest = async () => {
       }
     } else if (res.data && res.data.error) {
       // 请求发出但连接失败等错误
+      tab.unsavedResponse = null
       tab.responseData = {
         responseSnapshot: null,
         statusCode: 0,
@@ -1484,6 +1489,7 @@ const sendRequest = async () => {
     }
   } catch (error) {
     console.error('请求失败:', error)
+    tab.unsavedResponse = null
     tab.responseData = {
       responseSnapshot: null,
       statusCode: error.response?.status || 500,
@@ -1577,7 +1583,6 @@ const doCreateApi = async () => {
       params: tab.editableApi.params,
       body: tab.editableApi.body,
       body_type: tab.editableApi.body_type,
-      response_example: tab.responseData?.body || {},
       prefix_url_id: tab.editableApi.prefix_url_id || null,
       status: tab.editableApi.status,
       category: '',
@@ -1622,25 +1627,30 @@ const doCreateApi = async () => {
 const doUpdateApi = async () => {
   savingApi.value = true
   const tab = activeTab.value
+  const savedEditable = cloneApiValue(tab.editableApi)
+  const savedFolderId = tab.folderId
+  const savedResponse = tab.unsavedResponse
   try {
     const updateData = {
-      name: tab.editableApi.name,
-      description: tab.editableApi.description,
-      method: tab.editableApi.method,
-      path: tab.editableApi.path || '',
-      base_url: tab.editableApi.base_url || '',
-      headers: tab.editableApi.headers,
-      params: tab.editableApi.params,
-      body: tab.editableApi.body,
-      body_type: tab.editableApi.body_type,
-      response_example: tab.responseData?.body || {},
-      prefix_url_id: tab.editableApi.prefix_url_id || null,
-      status: tab.editableApi.status,
+      name: savedEditable.name,
+      description: savedEditable.description,
+      method: savedEditable.method,
+      path: savedEditable.path || '',
+      base_url: savedEditable.base_url || '',
+      headers: savedEditable.headers,
+      params: savedEditable.params,
+      body: savedEditable.body,
+      body_type: savedEditable.body_type,
+      ...(savedResponse != null ? { response_example: cloneApiValue(savedResponse.body) } : {}),
+      prefix_url_id: savedEditable.prefix_url_id || null,
+      status: savedEditable.status,
       category: tab.apiData?.category || '',
-      folder_id: tab.folderId
+      folder_id: savedFolderId
     }
     
     await updateApi(projectId.value, tab.rawId, updateData)
+    // A newer response may have arrived while this save was in flight.
+    if (tab.unsavedResponse === savedResponse) tab.unsavedResponse = null
     ElMessage.success('保存成功')
     
     // 更新 tab 显示信息
@@ -1648,7 +1658,7 @@ const doUpdateApi = async () => {
     tab.method = tab.editableApi.method
     
     // 重置编辑器
-    if (detailPanelRef.value) {
+    if (activeTabId.value === tab.id && detailPanelRef.value) {
       detailPanelRef.value.resetEditors()
     }
     
@@ -1662,11 +1672,11 @@ const doUpdateApi = async () => {
       }
     }
     
-    // 等 DOM 更新完成后再拍快照，避免 resetEditors 触发的数据变化导致 modified 误判
+    // Keep edits made during saving dirty; only the submitted values were persisted.
     await nextTick()
-    tab._snapshot = JSON.parse(JSON.stringify(tab.editableApi))
-    tab._snapshotFolderId = tab.folderId
-    tab.modified = false
+    tab._snapshot = savedEditable
+    tab._snapshotFolderId = savedFolderId
+    tab.modified = checkTabModified(tab)
   } catch (error) {
     console.error('保存失败:', error)
   } finally {
@@ -1806,13 +1816,16 @@ const confirmSaveAsCase = async () => {
 
 const doUpdateApiCase = async (tab) => {
   const savedEditable = cloneApiValue(tab.editableApi)
+  const savedResponse = tab.unsavedResponse
   const payload = {
     name: savedEditable.name.trim(), description: savedEditable.description || '',
     status: savedEditable.status ?? 1, request: apiCaseRequestChanges(savedEditable, tab._snapshot),
+    ...(savedResponse != null ? { save_response: true, response: cloneApiValue(savedResponse) } : {}),
   }
   savingApi.value = true
   try {
     const response = await updateApiCase(projectId.value, tab.apiId, tab.rawId, payload)
+    if (tab.unsavedResponse === savedResponse) tab.unsavedResponse = null
     const rebased = rebaseApiCaseAfterSave(tab.editableApi, savedEditable, response.data)
     if (activeTabId.value === tab.id) detailPanelRef.value?.resetEditors?.()
     tab.editableApi = rebased.editable

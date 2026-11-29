@@ -1,1557 +1,409 @@
 <template>
-  <main-layout>
-    <div class="bug-management-layout">
-      <!-- 左侧功能模块栏 -->
-      <project-sidebar
-        active-module="bug"
-        :project-id="projectId"
-        :project-name="projectName"
-        @stay="loadTree(); loadFolders()"
-      />
-
-      <!-- 中间Bug列表栏 -->
-      <div class="middle-panel">
-        <div class="panel-header">
-          <el-input
-            v-model="searchKeyword"
-            placeholder="搜索Bug"
-            clearable
-            size="small"
-            @keyup.enter="handleSearch"
-          >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-          
-          <div class="header-actions">
-            <el-dropdown @command="handleAddAction" trigger="click">
-              <el-button type="primary" size="small">
-                <el-icon><Plus /></el-icon>
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="folder">
-                    <el-icon><Folder /></el-icon>
-                    新建目录
-                  </el-dropdown-item>
-                  <el-dropdown-item command="bug">
-                    <el-icon><Warning /></el-icon>
-                    新建Bug
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            
-            <el-dropdown @command="handleMoreAction" trigger="click">
-              <el-button size="small">
-                <el-icon><MoreFilled /></el-icon>
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="refresh">
-                    <el-icon><Refresh /></el-icon>
-                    刷新
-                  </el-dropdown-item>
-                  <el-dropdown-item command="init">
-                    <el-icon><MagicStick /></el-icon>
-                    初始化目录
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </div>
-        </div>
-
-        <el-alert v-if="route.query.requirement_id" title="仅显示此需求关联的记录" type="info" :closable="false">
-          <el-button link type="primary" @click="returnToRequirement">返回需求</el-button><el-button link @click="clearRequirementFilter">查看项目全部</el-button>
-        </el-alert>
-        <div class="tree-container" v-loading="loading">
-          <el-tree
-            ref="treeRef"
-            :data="treeData"
-            :props="treeProps"
-            node-key="_node_key"
-            :expand-on-click-node="true"
-            :highlight-current="true"
-            @node-click="handleNodeClick"
-          >
-            <template #default="{ node, data }">
-              <div class="tree-node">
-                <div class="node-content">
-                  <!-- 目录图标 -->
-                  <el-icon v-if="data.type === 'folder'" class="node-icon folder-icon">
-                    <Folder v-if="!node.expanded" />
-                    <FolderOpened v-else />
-                  </el-icon>
-                  
-                  <!-- Bug优先级标签 -->
-                  <el-tag
-                    v-else-if="data.type === 'bug'"
-                    :type="getPriorityType(data.priority)"
-                    size="small"
-                    class="priority-tag"
-                  >
-                    {{ getPriorityShort(data.priority) }}
-                  </el-tag>
-                  
-                  <!-- 节点名称 -->
-                  <span class="node-label" :title="data.description || data.name || data.title">
-                    {{ data.name || data.title }}
-                  </span>
-                  
-                  <!-- Bug状态标签 -->
-                  <el-tag
-                    v-if="data.type === 'bug'"
-                    :type="getStatusType(data.status)"
-                    size="small"
-                    class="status-tag"
-                  >
-                    {{ getStatusShort(data.status) }}
-                  </el-tag>
-                  
-                  <!-- 节点统计信息 -->
-                  <span v-if="data.type === 'folder' && data.children && data.children.length > 0" class="node-count">
-                    ({{ getNodeStats(data) }})
-                  </span>
-                </div>
-                
-                <!-- 操作按钮 -->
-                <div class="node-actions" @click.stop>
-                  <!-- 目录操作 -->
-                  <el-dropdown
-                    v-if="data.type === 'folder' && !data.is_virtual"
-                    @command="(cmd) => handleFolderAction(cmd, data)"
-                    trigger="click"
-                  >
-                    <el-icon class="action-icon"><MoreFilled /></el-icon>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="addFolder">
-                          <el-icon><FolderAdd /></el-icon>
-                          新建子目录
-                        </el-dropdown-item>
-                        <el-dropdown-item command="addBug">
-                          <el-icon><DocumentAdd /></el-icon>
-                          新建Bug
-                        </el-dropdown-item>
-                        <el-dropdown-item command="rename">
-                          <el-icon><Edit /></el-icon>
-                          重命名
-                        </el-dropdown-item>
-                        <el-dropdown-item command="move">
-                          <el-icon><Rank /></el-icon>
-                          移动到
-                        </el-dropdown-item>
-                        <el-dropdown-item command="delete" divided>
-                          <el-icon><Delete /></el-icon>
-                          删除
-                        </el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                  
-                  <!-- Bug操作 -->
-                  <el-dropdown
-                    v-else-if="data.type === 'bug'"
-                    @command="(cmd) => handleBugAction(cmd, data)"
-                    trigger="click"
-                  >
-                    <el-icon class="action-icon"><MoreFilled /></el-icon>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="edit">
-                          <el-icon><Edit /></el-icon>
-                          编辑
-                        </el-dropdown-item>
-                        <el-dropdown-item command="resolve" v-if="data.status !== 'resolved'">
-                          <el-icon><CircleCheck /></el-icon>
-                          解决
-                        </el-dropdown-item>
-                        <el-dropdown-item command="reopen" v-if="data.status === 'resolved'">
-                          <el-icon><RefreshRight /></el-icon>
-                          重新打开
-                        </el-dropdown-item>
-                        <el-dropdown-item command="delete" divided>
-                          <el-icon><Delete /></el-icon>
-                          删除
-                        </el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </div>
-              </div>
-            </template>
-          </el-tree>
-          
-          <el-empty v-if="!loading && treeData.length === 0" description="暂无数据" :image-size="80" />
-        </div>
+  <el-config-provider :locale="zhCn" :z-index="REQUIREMENT_Z_INDEX">
+    <MainLayout>
+      <div v-if="active" class="bug-layout">
+        <ProjectSidebar active-module="bug" :project-id="projectId" :project-name="projectName" @stay="refreshAll" />
+        <main class="bug-workbench">
+          <header class="page-heading">
+            <div><h1>Bug 管理</h1><p>统一记录问题，跟进修复与验证</p></div>
+            <div class="heading-actions"><el-button v-if="permissions.create" @click="openDrafts">草稿箱</el-button><el-button v-if="permissions.create" type="primary" :icon="Plus" @click="openCreate">新建缺陷</el-button></div>
+          </header>
+          <el-alert v-if="invalidLinkFields.length" :title="invalidLinkMessage" type="warning" :closable="false" show-icon role="alert"><el-button link type="primary" @click="clearInvalidLinkParameters">清除无效参数</el-button></el-alert>
+          <section class="overview" aria-label="缺陷概览">
+            <div class="section-caption"><span>缺陷概览</span><span>当前筛选范围</span></div>
+            <div class="overview-cards"><div v-for="card in overviewCards" :key="card.key" class="overview-card"><span><i :class="card.key" />{{ card.label }}</span><strong>{{ loading || listError || invalidViewLink ? '—' : stats[card.key] ?? 0 }}</strong></div></div>
+          </section>
+          <section class="list-panel" aria-label="缺陷列表">
+            <BugViews :key="contextKey" :project-id="projectId" :user-id="userId" :selected-id="activeViewId" :config="currentViewConfig" :can-share="!!permissions.manage_views" :available="!metadataError && !state.filter_error && !invalidViewLink" @apply="applySavedView" @clear="clearView" />
+            <el-alert v-if="viewError" :title="viewError" type="error" :closable="false" show-icon><el-button link @click="retryView">重试视图</el-button><el-button link @click="clearView">返回默认视图</el-button></el-alert>
+            <nav class="scope-tabs" aria-label="缺陷范围"><button v-for="scope in BUG_SCOPES" :key="scope.value" :class="{ active: state.scope === scope.value }" :aria-current="state.scope === scope.value ? 'page' : undefined" @click="changeScope(scope.value)">{{ scope.label }}</button></nav>
+            <div v-if="state.requirement_id" class="relation-notice"><span>仅显示关联需求 #{{ state.requirement_id }} 的缺陷</span><el-button link type="primary" @click="returnToRequirement">返回需求</el-button><el-button link @click="removeCondition('requirement_id')">清除关联筛选</el-button></div>
+            <div class="view-toolbar"><el-radio-group :model-value="state.layout" aria-label="缺陷展示方式" @change="layout => changeQuery({ layout })"><el-radio-button v-for="layout in BUG_LAYOUTS" :key="layout.value" :value="layout.value">{{ layout.label }}</el-radio-button></el-radio-group><BugAdvancedFilter :model-value="state.advanced_filter" :metadata="metadata" @update:model-value="advanced_filter => changeQuery({ advanced_filter, page: 1 })" /><span class="toolbar-spacer" /><el-button link @click="resetQuery">重置</el-button></div>
+            <div class="query-toolbar">
+              <el-input v-model="keywordInput" class="search-input" :prefix-icon="Search" placeholder="搜索名称、编号或描述" clearable aria-label="搜索缺陷" @input="scheduleSearch" @clear="applySearch" @keyup.enter="applySearch" />
+              <el-popover v-model:visible="filtersVisible" trigger="click" :width="350" @before-enter="beginFilters"><template #reference><el-button :icon="Filter" :type="conditionChips.length ? 'primary' : 'default'" :plain="!!conditionChips.length">筛选<span v-if="conditionChips.length"> · {{ conditionChips.length }}</span></el-button></template>
+                <div class="filter-editor" @keydown.esc.stop="filtersVisible = false"><strong>筛选缺陷</strong><p>各字段条件同时满足</p><label>状态</label><el-select v-model="filterDraft.status" clearable aria-label="筛选状态" placeholder="全部状态"><el-option v-for="item in metadata.statuses" :key="item.value" :label="item.label" :value="item.value" /></el-select><label>优先级</label><el-select v-model="filterDraft.priority" clearable aria-label="筛选优先级" placeholder="全部优先级"><el-option v-for="item in metadata.priorities" :key="item.value" :label="item.label" :value="item.value" /></el-select><label>经办人</label><el-select v-model="filterDraft.assignee_id" clearable filterable aria-label="筛选经办人" placeholder="全部经办人"><el-option v-for="person in metadata.members" :key="person.id" :label="person.username" :value="person.id" /></el-select><label>业务分类</label><el-input v-model="filterDraft.category" clearable aria-label="筛选业务分类" placeholder="输入业务分类" /><label>发生环境</label><el-input v-model="filterDraft.environment" clearable aria-label="筛选发生环境" placeholder="输入发生环境" /><el-checkbox v-model="filterDraft.include_terminated">显示已终止数据</el-checkbox><div class="popover-footer"><el-button @click="filtersVisible = false">取消</el-button><el-button type="primary" @click="applyFilters">应用</el-button></div></div>
+              </el-popover>
+              <el-select v-if="state.scope !== 'recent'" :model-value="`${state.sort_by}:${state.sort_order}`" class="sort-select" aria-label="缺陷排序" @change="changeSort"><el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select>
+              <span v-else class="recent-order">最近访问优先</span>
+              <el-select :model-value="state.group_by" class="group-select" placeholder="不分组" aria-label="缺陷分组" @change="group_by => changeQuery({ group_by, group_key: '', page: 1 })"><el-option label="不分组" value="" /><el-option v-for="option in groupOptions" :key="option.value" :label="`按${option.label}分组`" :value="option.value" /></el-select>
+              <span class="toolbar-spacer" />
+              <el-popover trigger="click" :width="285"><template #reference><el-button :icon="Setting">显示</el-button></template><div class="display-editor"><strong>表格显示列</strong><el-checkbox v-for="column in BUG_COLUMNS" :key="column.value" :model-value="state.columns.includes(column.value)" @change="enabled => toggleColumn(column.value, enabled)">{{ column.label }}</el-checkbox><label>行高</label><el-radio-group :model-value="state.density" size="small" @change="density => changeQuery({ density })"><el-radio-button value="compact">紧凑</el-radio-button><el-radio-button value="standard">标准</el-radio-button><el-radio-button value="comfortable">宽松</el-radio-button></el-radio-group></div></el-popover>
+              <el-button :icon="Refresh" aria-label="刷新缺陷列表" :loading="loading" @click="refreshAll" />
+            </div>
+            <div v-if="conditionChips.length" class="condition-chips"><el-tag v-for="chip in conditionChips" :key="chip.field" closable type="info" effect="plain" @close="removeCondition(chip.field)">{{ chip.label }}</el-tag><el-button link type="primary" @click="clearFilters">清空筛选</el-button></div>
+            <div v-if="state.group_by" class="group-navigation" aria-label="缺陷分组导航"><button :class="{ active: !state.group_key }" @click="changeQuery({ group_key: '', page: 1 })">全部分组</button><button v-for="group in stats.groups || []" :key="group.key" :class="{ active: state.group_key === String(group.key) }" @click="changeQuery({ group_key: String(group.key), page: 1 })">{{ group.label }} <b>{{ group.count }}</b></button></div>
+            <div v-if="notice" class="list-notice" role="status"><span>{{ notice.text }}</span><el-button v-if="notice.id" link type="primary" @click="openDetail(notice.id)">查看缺陷</el-button><el-button text :icon="Close" aria-label="关闭提示" @click="notice = null" /></div>
+            <div v-if="selectedRows.length" class="selection-bar"><span>已选择本页 {{ selectedRows.length }} 条</span><el-button link type="primary" @click="copySelectedLinks">复制链接</el-button><el-button link @click="clearSelection">取消选择</el-button></div>
+            <div class="table-area" ref="listArea" tabindex="-1">
+              <div v-if="invalidViewLink || listError || metadataError || state.filter_error" class="error-state" role="alert"><el-icon><Warning /></el-icon><h3>缺陷暂时无法加载</h3><p>{{ invalidViewLink ? '请清除无效的视图参数，或选择一个可访问的视图。' : state.filter_error || listError || metadataError }}</p><el-button v-if="invalidViewLink" @click="clearInvalidLinkParameters">清除无效参数</el-button><el-button v-else-if="state.filter_error" @click="clearFilters">清空无效筛选</el-button><el-button v-else @click="refreshAll">重新加载</el-button></div>
+              <el-skeleton v-else-if="loading && !rows.length" :rows="8" animated class="list-skeleton" />
+              <BugAlternateViews v-else-if="state.layout !== 'table'" v-loading="loading" :mode="state.layout" :rows="rows" :stats="stats" :metadata="metadata" :total="total" @open="openDetail" />
+              <el-table v-else ref="tableRef" v-loading="loading" :data="rows" row-key="id" height="100%" :class="['bug-table', state.density]" :row-class-name="({ row }) => row.id === detailId ? 'selected-bug' : ''" @selection-change="selectedRows = $event">
+                <el-table-column type="selection" width="44" fixed="left" />
+                <el-table-column label="编号与名称" fixed="left" min-width="310"><template #default="{ row }"><button class="bug-name" :data-bug-id="row.id" @click="openDetail(row.id, $event)"><span class="bug-icon"><Warning /></span><span><strong>{{ row.title }}</strong><small>{{ row.bug_number }}</small></span></button></template></el-table-column>
+                <el-table-column v-for="column in visibleColumns" :key="column.value" :label="column.label" :min-width="column.width" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="column.value === 'status'" :type="bugStatusType(row.status)" effect="light">{{ label('statuses', row.status) }}</el-tag><span v-else-if="column.value === 'priority'" :class="['priority', row.priority]">{{ label('priorities', row.priority) }}</span><span v-else>{{ fieldLabel(column.value, row[column.value]) }}</span></template></el-table-column>
+                <el-table-column label="" width="52" fixed="right"><template #default="{ row }"><el-button text :icon="ArrowRight" :aria-label="`打开 ${row.title}`" @click="openDetail(row.id, $event)" /></template></el-table-column>
+                <template #empty><el-empty description="当前范围暂无缺陷" :image-size="76"><el-button v-if="conditionChips.length" @click="clearFilters">清空筛选</el-button><el-button v-else-if="permissions.create" type="primary" @click="openCreate">新建缺陷</el-button></el-empty></template>
+              </el-table>
+            </div>
+            <footer class="list-footer"><span>共 {{ total }} 条匹配缺陷</span><el-pagination v-if="state.layout !== 'metrics'" background layout="sizes, prev, pager, next" :page-sizes="[20, 50, 100]" :total="total" :current-page="state.page" :page-size="state.per_page" @update:current-page="page => changeQuery({ page })" @update:page-size="per_page => changeQuery({ per_page, page: 1 })" /></footer>
+          </section>
+          <div v-if="detailId" class="detail-backdrop" aria-hidden="true" @click="closeDetail" />
+          <aside v-if="detailId" :class="['detail-panel', { fullscreen: detailFullscreen }]" role="dialog" aria-modal="true" aria-label="缺陷详情" @keydown.esc="handleDetailEscape">
+            <header class="detail-header"><div class="detail-title"><small>{{ selectedDetail?.bug_number || '缺陷详情' }}</small><h2>{{ selectedDetail?.title || '正在打开缺陷' }}</h2><span v-if="selectedDetail">{{ label('statuses', selectedDetail.status) }} · {{ label('priorities', selectedDetail.priority) }}</span></div><div class="detail-navigation"><span class="neighbor-caption">当前页</span><el-button :icon="ArrowLeft" :disabled="!previousId" aria-label="上一条缺陷" @click="openDetail(previousId)" /><el-button :icon="ArrowRight" :disabled="!nextId" aria-label="下一条缺陷" @click="openDetail(nextId)" /><el-button :icon="FullScreen" :aria-label="detailFullscreen ? '退出全屏' : '全屏查看'" @click="detailFullscreen = !detailFullscreen" /><el-button :icon="Link" :loading="copyingLink" aria-label="复制缺陷链接" @click="copyDetailLink" /><el-button :icon="Close" aria-label="关闭缺陷详情" @click="closeDetail" /></div></header>
+            <p v-if="detailOutsidePage" class="detail-hint">该缺陷不在当前页，仍可独立查看；关闭后返回原列表。</p>
+            <BugDetailContent :key="`${contextKey}:${detailId}`" ref="detailRef" :project-id="projectId" :bug-id="detailId" :metadata="metadata" @loaded="onDetailLoaded" @saved="onDetailSaved" @deleted="onDetailDeleted" />
+          </aside>
+        </main>
+        <el-dialog :model-value="createVisible" title="新建缺陷" width="800px" class="create-bug-dialog" destroy-on-close :close-on-click-modal="false" :before-close="closeCreate">
+          <BugForm :key="formKey" ref="createFormRef" v-model="createForm" :project-id="projectId" :metadata="metadata" :creating="true" :disabled="creating" @description-ready="normalizeCreateBaseline" />
+          <el-alert v-if="createError" :title="createError" type="error" :closable="false" show-icon />
+          <template #footer><div class="create-footer"><el-checkbox v-model="continuousCreate" :disabled="creating">创建后继续新建</el-checkbox><span /><el-button :disabled="creating" @click="saveDraft">保存本地草稿</el-button><el-button :disabled="creating" @click="closeCreate">取消</el-button><el-button type="primary" :loading="creating" @click="submitCreate">确认创建</el-button></div></template>
+        </el-dialog>
+        <el-dialog v-model="draftsVisible" title="本地草稿箱" width="600px" destroy-on-close><p class="draft-caption">草稿仅保存在当前浏览器，按账号和项目分别保存。</p><el-alert v-if="draftError" :title="draftError" type="error" :closable="false" /><el-empty v-else-if="!drafts.length" description="暂无草稿" :image-size="70" /><div v-for="draft in drafts" :key="draft.id" class="draft-row"><div><strong>{{ draft.form.title || '未命名缺陷' }}</strong><small>{{ formatDraftTime(draft.updated_at) }}</small></div><el-button link type="primary" @click="restoreDraft(draft)">继续编辑</el-button><el-button link type="danger" @click="removeDraft(draft)">删除</el-button></div></el-dialog>
       </div>
-
-      <!-- 右侧详情栏 -->
-      <div class="right-panel">
-        <div v-if="!currentBug" class="empty-state">
-          <el-empty description="请选择一个Bug查看详情" :image-size="120">
-            <template #image>
-              <el-icon :size="120" color="#909399"><Warning /></el-icon>
-            </template>
-          </el-empty>
-        </div>
-        
-        <div v-else class="bug-detail-panel">
-          <div class="detail-header">
-            <div class="detail-title">
-              <div class="title-tags">
-                <el-tag :type="getPriorityType(currentBug.priority)" size="large">
-                  {{ getPriorityText(currentBug.priority) }}
-                </el-tag>
-                <el-tag :type="getSeverityType(currentBug.severity)" size="large">
-                  {{ getSeverityText(currentBug.severity) }}
-                </el-tag>
-                <el-tag :type="getStatusType(currentBug.status)" size="large">
-                  {{ getStatusText(currentBug.status) }}
-                </el-tag>
-              </div>
-              <h3>{{ currentBug.title }}</h3>
-            </div>
-            <div class="detail-actions">
-              <el-button size="small" v-if="currentBug.status !== 'resolved'" type="success" @click="showResolveDialog">
-                <el-icon><CircleCheck /></el-icon>
-                解决
-              </el-button>
-              <el-button size="small" v-if="currentBug.status === 'resolved'" type="warning" @click="reopenBugConfirm">
-                <el-icon><RefreshRight /></el-icon>
-                重新打开
-              </el-button>
-              <el-button size="small" @click="editCurrentBug">
-                <el-icon><Edit /></el-icon>
-                编辑
-              </el-button>
-              <el-button size="small" type="danger" @click="deleteCurrentBug">
-                <el-icon><Delete /></el-icon>
-                删除
-              </el-button>
-            </div>
-          </div>
-
-          <el-scrollbar class="detail-content">
-            <LinkedRequirements kind="bugs" :target-id="currentBug.id" :project-id="projectId" />
-            <div class="detail-section">
-              <div class="section-label">基本信息</div>
-              <el-descriptions :column="2" border size="small">
-                <el-descriptions-item label="Bug ID">
-                  <el-text type="primary">#{{ currentBug.id }}</el-text>
-                </el-descriptions-item>
-                <el-descriptions-item label="状态">
-                  <el-tag :type="getStatusType(currentBug.status)" size="small">
-                    {{ getStatusText(currentBug.status) }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="优先级">
-                  <el-tag :type="getPriorityType(currentBug.priority)" size="small">
-                    {{ getPriorityText(currentBug.priority) }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="严重程度">
-                  <el-tag :type="getSeverityType(currentBug.severity)" size="small">
-                    {{ getSeverityText(currentBug.severity) }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="分类">
-                  {{ currentBug.category || '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="模块">
-                  {{ currentBug.module || '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="测试环境">
-                  {{ currentBug.environment || '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="发现版本">
-                  {{ currentBug.version || '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="创建时间" :span="2">
-                  {{ currentBug.created_at }}
-                </el-descriptions-item>
-              </el-descriptions>
-            </div>
-
-            <div class="detail-section">
-              <div class="section-label">Bug描述</div>
-              <div class="content-box">
-                {{ currentBug.description || '暂无描述' }}
-              </div>
-            </div>
-
-            <div class="detail-section" v-if="currentBug.steps_to_reproduce">
-              <div class="section-label">复现步骤</div>
-              <div class="content-box steps-box">
-                <pre>{{ currentBug.steps_to_reproduce }}</pre>
-              </div>
-            </div>
-
-            <div class="detail-section" v-if="currentBug.expected_result || currentBug.actual_result">
-              <div class="section-label">预期与实际结果</div>
-              <el-row :gutter="15">
-                <el-col :span="12">
-                  <div class="result-label">预期结果</div>
-                  <div class="content-box expected-box">
-                    {{ currentBug.expected_result || '-' }}
-                  </div>
-                </el-col>
-                <el-col :span="12">
-                  <div class="result-label">实际结果</div>
-                  <div class="content-box actual-box">
-                    {{ currentBug.actual_result || '-' }}
-                  </div>
-                </el-col>
-              </el-row>
-            </div>
-
-            <div class="detail-section" v-if="currentBug.resolution">
-              <div class="section-label">解决信息</div>
-              <el-descriptions :column="2" border size="small">
-                <el-descriptions-item label="解决方案">
-                  <el-tag type="success" size="small">{{ getResolutionText(currentBug.resolution) }}</el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="解决时间">
-                  {{ currentBug.resolved_at || '-' }}
-                </el-descriptions-item>
-                <el-descriptions-item label="解决说明" :span="2">
-                  <div class="content-box">
-                    {{ currentBug.resolution_note || '-' }}
-                  </div>
-                </el-descriptions-item>
-              </el-descriptions>
-            </div>
-          </el-scrollbar>
-        </div>
-      </div>
-
-      <!-- 创建/编辑目录对话框 -->
-      <el-dialog
-        v-model="folderDialogVisible"
-        :title="folderDialogTitle"
-        width="500px"
-        destroy-on-close
-      >
-        <el-form
-          ref="folderFormRef"
-          :model="folderForm"
-          :rules="folderRules"
-          label-width="80px"
-        >
-          <el-form-item label="目录名称" prop="name">
-            <el-input v-model="folderForm.name" placeholder="请输入目录名称" />
-          </el-form-item>
-          <el-form-item label="描述">
-            <el-input
-              v-model="folderForm.description"
-              type="textarea"
-              :rows="3"
-              placeholder="请输入目录描述"
-            />
-          </el-form-item>
-        </el-form>
-        <template #footer>
-          <el-button @click="folderDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitFolder" :loading="submitting">确定</el-button>
-        </template>
-      </el-dialog>
-
-      <!-- 移动目录对话框 -->
-      <el-dialog
-        v-model="moveFolderDialogVisible"
-        title="移动目录"
-        width="500px"
-        destroy-on-close
-      >
-        <p style="margin-bottom: 12px;">将「{{ movingFolder?.name }}」移动到：</p>
-        <el-tree-select
-          v-model="moveTargetParentId"
-          :data="moveFolderOptions"
-          :props="{ children: 'children', label: 'name', value: 'id' }"
-          placeholder="选择目标父目录（不选则移到根级）"
-          check-strictly
-          clearable
-          :render-after-expand="false"
-          style="width: 100%;"
-        />
-        <template #footer>
-          <el-button @click="moveFolderDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitMoveFolder" :loading="submitting">确定</el-button>
-        </template>
-      </el-dialog>
-
-      <!-- 创建/编辑Bug对话框 -->
-      <el-dialog
-        v-model="bugDialogVisible"
-        :title="bugDialogTitle"
-        width="800px"
-        :close-on-click-modal="false"
-      >
-        <el-form
-          ref="bugFormRef"
-          :model="bugForm"
-          :rules="bugRules"
-          label-width="100px"
-        >
-          <el-form-item label="Bug标题" prop="title">
-            <el-input v-model="bugForm.title" placeholder="请输入Bug标题" />
-          </el-form-item>
-
-          <el-form-item label="Bug描述">
-            <el-input
-              v-model="bugForm.description"
-              type="textarea"
-              :rows="3"
-              placeholder="请详细描述Bug"
-            />
-          </el-form-item>
-
-          <el-row :gutter="20">
-            <el-col :span="8">
-              <el-form-item label="状态" prop="status">
-                <el-select v-model="bugForm.status" style="width: 100%;">
-                  <el-option label="待处理" value="open" />
-                  <el-option label="处理中" value="in_progress" />
-                  <el-option label="已解决" value="resolved" />
-                  <el-option label="已关闭" value="closed" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="优先级" prop="priority">
-                <el-select v-model="bugForm.priority" style="width: 100%;">
-                  <el-option label="低" value="low" />
-                  <el-option label="中" value="medium" />
-                  <el-option label="高" value="high" />
-                  <el-option label="紧急" value="critical" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="严重程度" prop="severity">
-                <el-select v-model="bugForm.severity" style="width: 100%;">
-                  <el-option label="轻微" value="trivial" />
-                  <el-option label="次要" value="minor" />
-                  <el-option label="一般" value="normal" />
-                  <el-option label="严重" value="major" />
-                  <el-option label="致命" value="critical" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-          </el-row>
-
-          <el-row :gutter="20">
-            <el-col :span="12">
-              <el-form-item label="分类">
-                <el-input v-model="bugForm.category" placeholder="如：UI、后端、性能" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="模块">
-                <el-input v-model="bugForm.module" placeholder="如：用户管理、登录" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-
-          <el-form-item label="所属目录" prop="folder_id">
-            <el-tree-select
-              v-model="bugForm.folder_id"
-              :data="folderOptions"
-              :props="folderTreeProps"
-              placeholder="请选择目录"
-              check-strictly
-              :render-after-expand="false"
-              style="width: 100%;"
-            />
-          </el-form-item>
-
-          <el-row :gutter="20">
-            <el-col :span="12">
-              <el-form-item label="测试环境">
-                <el-input v-model="bugForm.environment" placeholder="如：Chrome 120, Windows 11" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="发现版本">
-                <el-input v-model="bugForm.version" placeholder="如：v1.0.0" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-
-          <el-form-item label="复现步骤">
-            <el-input
-              v-model="bugForm.steps_to_reproduce"
-              type="textarea"
-              :rows="4"
-              placeholder="请详细描述复现步骤，每行一个步骤"
-            />
-          </el-form-item>
-
-          <el-form-item label="预期结果">
-            <el-input
-              v-model="bugForm.expected_result"
-              type="textarea"
-              :rows="2"
-              placeholder="请描述预期的正确结果"
-            />
-          </el-form-item>
-
-          <el-form-item label="实际结果">
-            <el-input
-              v-model="bugForm.actual_result"
-              type="textarea"
-              :rows="2"
-              placeholder="请描述实际出现的错误结果"
-            />
-          </el-form-item>
-        </el-form>
-        <template #footer>
-          <el-button @click="bugDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitBug" :loading="submitting">确定</el-button>
-        </template>
-      </el-dialog>
-
-      <!-- 解决Bug对话框 -->
-      <el-dialog
-        v-model="resolveDialogVisible"
-        title="解决Bug"
-        width="600px"
-      >
-        <el-form
-          ref="resolveFormRef"
-          :model="resolveForm"
-          :rules="resolveRules"
-          label-width="100px"
-        >
-          <el-form-item label="解决方案" prop="resolution">
-            <el-select v-model="resolveForm.resolution" style="width: 100%;">
-              <el-option label="已修复" value="fixed" />
-              <el-option label="不修复" value="wont_fix" />
-              <el-option label="重复" value="duplicate" />
-              <el-option label="无法复现" value="cannot_reproduce" />
-              <el-option label="按设计" value="by_design" />
-            </el-select>
-          </el-form-item>
-
-          <el-form-item label="解决说明">
-            <el-input
-              v-model="resolveForm.resolution_note"
-              type="textarea"
-              :rows="4"
-              placeholder="请描述解决方案的详细信息"
-            />
-          </el-form-item>
-        </el-form>
-        <template #footer>
-          <el-button @click="resolveDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitResolve" :loading="submitting">确定</el-button>
-        </template>
-      </el-dialog>
-    </div>
-  </main-layout>
+      <el-empty v-else description="请从项目入口打开缺陷管理" />
+    </MainLayout>
+  </el-config-provider>
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  FolderOpened,
-  Folder,
-  FolderAdd,
-  Connection,
-  VideoPlay,
-  Document,
-  DocumentAdd,
-  Setting,
-  Search,
-  Plus,
-  MoreFilled,
-  Refresh,
-  Edit,
-  Delete,
-  MagicStick,
-  Warning,
-  CircleCheck,
-  RefreshRight,
-  Rank
-} from '@element-plus/icons-vue'
-import {
-  getBugs,
-  getBug,
-  createBug,
-  updateBug,
-  deleteBug,
-  resolveBug,
-  reopenBug,
-  getBugTree
-} from '../api/bug'
-import {
-  getFolders,
-  createFolder,
-  updateFolder,
-  deleteFolder,
-  initProjectFolders
-} from '../api/folder'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { ArrowLeft, ArrowRight, Close, Filter, FullScreen, Link, Plus, Refresh, Search, Setting, Warning } from '@element-plus/icons-vue'
 import MainLayout from '../components/MainLayout.vue'
 import ProjectSidebar from '../components/ProjectSidebar.vue'
-import { parseRequirementId } from '../utils/requirementWorkbench'
-import { findLinkedTreeNode } from '../utils/requirementLinkedNavigation'
-import LinkedRequirements from '../components/requirements/LinkedRequirements.vue'
+import BugViews from '../components/bugs/BugViews.vue'
+import BugAdvancedFilter from '../components/bugs/BugAdvancedFilter.vue'
+import BugAlternateViews from '../components/bugs/BugAlternateViews.vue'
+import BugDetailContent from '../components/bugs/BugDetailContent.vue'
+import BugForm from '../components/bugs/BugForm.vue'
+import { authState } from '../stores/auth'
+import { getBugWorkbench, getBugMetadata, getBugViews, createBug, updateBugPersonal } from '../api/bug'
+import { REQUIREMENT_Z_INDEX, useRequirementConfirm } from '../utils/requirementConfirmation'
+import { BUG_SCOPES, BUG_LAYOUTS, BUG_COLUMNS, positiveId, defaultBugQuery, parseBugQuery, toBugQuery, bugApiParams, bugViewConfig, bugStateFromView, newBugForm, newBugRequestId, getBugDrafts, saveBugDraft, deleteBugDraft, bugStatusType } from '../utils/bugWorkbench'
 
-const route = useRoute()
-const router = useRouter()
+const route = useRoute(), router = useRouter(), confirm = useRequirementConfirm()
+const routeNames = ['BugManagement', 'BugManagementNew']
+const projectId = computed(() => positiveId(route.params.projectId))
+const userId = computed(() => positiveId(authState.user?.id))
+const active = computed(() => routeNames.includes(route.name) && !!projectId.value && !!userId.value)
+const contextKey = computed(() => active.value ? `${projectId.value}:${userId.value}` : '')
+const projectName = computed(() => String(route.query.projectName || '项目详情'))
+const state = computed(() => parseBugQuery(route.query))
+const invalidLinkFields = computed(() => ['bug_id', 'view_id'].filter(field => {
+  const value = route.query[field]
+  return Array.isArray(value) || (value != null && value !== '' && !positiveId(value))
+}))
+const invalidViewLink = computed(() => invalidLinkFields.value.includes('view_id'))
+const invalidLinkMessage = computed(() => `链接中的${invalidLinkFields.value.map(field => field === 'bug_id' ? '缺陷编号' : '视图编号').join('、')}无效，请清除无效参数后重试。`)
+const detailId = computed(() => Array.isArray(route.query.bug_id) ? null : positiveId(route.query.bug_id))
+const activeViewId = computed(() => Array.isArray(route.query.view_id) ? null : positiveId(route.query.view_id))
+const currentViewConfig = computed(() => bugViewConfig(state.value))
+const emptyMetadata = () => ({ statuses: [], priorities: [], severities: [], members: [], options: {}, permissions: {} })
+const metadata = ref(emptyMetadata()), metadataError = ref('')
+const permissions = computed(() => metadata.value.permissions || {})
+const rows = ref([]), total = ref(0), stats = ref({}), loading = ref(false), listError = ref(''), viewError = ref('')
+const selectedRows = ref([]), tableRef = ref(null), listArea = ref(null), notice = ref(null)
+const keywordInput = ref(state.value.keyword), filtersVisible = ref(false), filterDraft = ref(defaultBugQuery())
+const detailRef = ref(null), selectedDetail = ref(null), detailFullscreen = ref(false), copyingLink = ref(false)
+const visibleColumns = computed(() => state.value.columns.map(value => BUG_COLUMNS.find(column => column.value === value)).filter(Boolean))
+const detailIndex = computed(() => rows.value.findIndex(row => row.id === detailId.value))
+const previousId = computed(() => detailIndex.value > 0 ? rows.value[detailIndex.value - 1].id : null)
+const nextId = computed(() => detailIndex.value >= 0 && detailIndex.value < rows.value.length - 1 ? rows.value[detailIndex.value + 1].id : null)
+const detailOutsidePage = computed(() => selectedDetail.value && !loading.value && detailIndex.value === -1)
+const overviewCards = [{ key: 'total', label: '缺陷总数' }, { key: 'completed', label: '已完成' }, { key: 'participants', label: '参与人员' }, { key: 'mine', label: '我参与的' }]
+const sortOptions = [{ value: 'updated_at:desc', label: '更新时间 · 最近优先' }, { value: 'created_at:desc', label: '创建时间 · 最近优先' }, { value: 'priority:desc', label: '优先级 · 从高到低' }, { value: 'priority:asc', label: '优先级 · 从低到高' }, { value: 'planned_end_date:asc', label: '计划完成 · 最早优先' }, { value: 'title:asc', label: '名称 · 正序' }]
+const groupOptions = [{ value: 'status', label: '状态' }, { value: 'priority', label: '优先级' }, { value: 'assignee_id', label: '经办人' }, { value: 'category', label: '业务分类' }, { value: 'environment', label: '发生环境' }, { value: 'module', label: '所属模块' }]
+const label = (key, value) => metadata.value[key]?.find(option => option.value === value)?.label || value || '未设置'
+const fieldLabel = (key, value) => metadata.value.options?.[key]?.find(option => option.value === value)?.label || value || '—'
+const errorMessage = error => error.response?.data?.message || error.message || '操作失败，请重试'
+let disposed = false, generation = 0, listSequence = 0, metadataSequence = 0, viewSequence = 0
+let listController, metadataController, searchTimer, pendingQuery = null, navigationSequence = 0, hydratedView = ''
+let triggerElement = null, deletedDetailId = null
+const viewed = new Set()
+const isCurrent = token => !disposed && active.value && token === generation
+const currentQuery = () => ({ ...(pendingQuery || route.query) })
+const queryState = () => parseBugQuery(currentQuery())
+const clone = value => value === undefined ? null : JSON.parse(JSON.stringify(value))
 
-const projectId = computed(() => parseInt(route.params.projectId))
-const projectName = computed(() => route.query.projectName || '项目详情')
-const linkedRequirementId = computed(() => parseRequirementId(route.query.requirement_id))
-let linkedTreeSequence = 0, linkedTreeDisposed = false, selectedNodeSequence = 0
-function clearRequirementFilter() {
-  const query = {...route.query}; delete query.requirement_id; delete query.case_id; delete query.bug_id
-  router.replace({query})
+async function navigateQuery(query, replace = false) {
+  if (!active.value || disposed) return
+  const sequence = ++navigationSequence
+  pendingQuery = query
+  try { return await router[replace ? 'replace' : 'push']({ path: route.path, query }) }
+  finally { if (sequence === navigationSequence) pendingQuery = null }
 }
-function returnToRequirement() {
-  if (linkedRequirementId.value) router.push({name:'RequirementManagement',params:{projectId:projectId.value},query:{projectName:projectName.value,detail:String(linkedRequirementId.value)}})
+function queryFor(next) {
+  const base = currentQuery()
+  return { ...toBugQuery(next), ...(base.projectName ? { projectName: base.projectName } : {}),
+    ...(base.bug_id != null && base.bug_id !== '' ? { bug_id: base.bug_id } : {}),
+    ...(base.view_id != null && base.view_id !== '' ? { view_id: base.view_id, view_dirty: '1' } : {}) }
 }
-
-
-const loading = ref(false)
-const treeData = ref([])
-const treeRef = ref(null)
-const treeProps = {
-  children: 'children',
-  label: 'name',
-  isLeaf: (data) => data.type === 'bug'
+function clearInvalidLinkParameters() {
+  const query = currentQuery()
+  for (const field of invalidLinkFields.value) delete query[field]
+  return navigateQuery(query, true)
 }
-const searchKeyword = ref('')
-const currentBug = ref(null)
-const currentFolder = ref(null)
-
-// 目录选项
-const folderOptions = ref([])
-const folderTreeProps = {
-  children: 'children',
-  label: 'name',
-  value: 'id'
+function changeQuery(changes, replace = false) {
+  clearTimeout(searchTimer)
+  return navigateQuery(queryFor({ ...queryState(), ...changes }), replace)
 }
-
-// 对话框状态
-const folderDialogVisible = ref(false)
-const bugDialogVisible = ref(false)
-const resolveDialogVisible = ref(false)
-const folderDialogTitle = ref('新建目录')
-const bugDialogTitle = ref('新建Bug')
-const submitting = ref(false)
-const folderFormRef = ref(null)
-const bugFormRef = ref(null)
-const resolveFormRef = ref(null)
-
-// 表单数据
-const folderForm = ref({
-  id: null,
-  name: '',
-  description: '',
-  parent_id: null,
-  type: 'bug'
+function scheduleSearch() { clearTimeout(searchTimer); if (active.value) searchTimer = setTimeout(applySearch, 300) }
+function applySearch() { return changeQuery({ keyword: keywordInput.value.trim(), page: 1 }) }
+function changeScope(scope) { return changeQuery({ scope, page: 1, group_key: '' }) }
+function changeSort(value) { const [sort_by, sort_order] = value.split(':'); return changeQuery({ sort_by, sort_order, page: 1 }) }
+function beginFilters() { filterDraft.value = clone(state.value) }
+function applyFilters() {
+  filtersVisible.value = false
+  return changeQuery({ ...Object.fromEntries(['status', 'priority', 'assignee_id', 'category', 'environment', 'include_terminated'].map(field => [field, filterDraft.value[field] ?? ''])), group_key: '', page: 1 })
+}
+const conditionChips = computed(() => {
+  const chips = [], current = state.value
+  const names = { keyword: '搜索', status: '状态', priority: '优先级', severity: '严重程度', category: '业务分类', module: '所属模块', environment: '发生环境', issue_type: '问题类型', assignee_id: '经办人', reporter_id: '报告人', verifier_id: '验证人员', requirement_id: '关联需求' }
+  for (const [field, title] of Object.entries(names)) if (current[field]) {
+    const value = field.endsWith('_id') && field !== 'requirement_id' ? metadata.value.members.find(person => person.id === Number(current[field]))?.username || `#${current[field]}`
+      : field === 'status' ? label('statuses', current[field]) : field === 'priority' ? label('priorities', current[field]) : current[field]
+    chips.push({ field, label: `${title}：${value}` })
+  }
+  if (current.advanced_filter) chips.push({ field: 'advanced_filter', label: '高级筛选' })
+  if (current.include_terminated) chips.push({ field: 'include_terminated', label: '包含已终止' })
+  return chips
 })
-
-// 移动目录相关状态
-const moveFolderDialogVisible = ref(false)
-const movingFolder = ref(null)
-const moveTargetParentId = ref(null)
-const moveFolderOptions = ref([])
-
-const bugForm = ref({
-  id: null,
-  title: '',
-  description: '',
-  status: 'open',
-  priority: 'medium',
-  severity: 'normal',
-  category: '',
-  module: '',
-  environment: '',
-  version: '',
-  folder_id: null,
-  steps_to_reproduce: '',
-  expected_result: '',
-  actual_result: ''
-})
-
-const resolveForm = ref({
-  resolution: 'fixed',
-  resolution_note: ''
-})
-
-// 表单验证规则
-const folderRules = {
-  name: [{ required: true, message: '请输入目录名称', trigger: 'blur' }]
+function removeCondition(field) { return changeQuery({ [field]: field === 'advanced_filter' ? null : field === 'include_terminated' ? false : '', page: 1, group_key: '' }) }
+function clearFilters() {
+  const previous = queryState(), next = defaultBugQuery()
+  for (const field of ['scope', 'sort_by', 'sort_order', 'layout', 'density', 'columns', 'per_page']) next[field] = previous[field]
+  return navigateQuery(queryFor(next))
 }
+function resetQuery() { return navigateQuery(queryFor(defaultBugQuery())) }
+function toggleColumn(column, enabled) { const columns = enabled ? [...state.value.columns, column] : state.value.columns.filter(value => value !== column); return changeQuery({ columns }) }
+function clearSelection() { selectedRows.value = []; tableRef.value?.clearSelection?.() }
 
-const bugRules = {
-  title: [{ required: true, message: '请输入Bug标题', trigger: 'blur' }],
-  status: [{ required: true, message: '请选择状态', trigger: 'change' }],
-  priority: [{ required: true, message: '请选择优先级', trigger: 'change' }],
-  severity: [{ required: true, message: '请选择严重程度', trigger: 'change' }],
-  folder_id: [{ required: true, message: '请选择所属目录', trigger: 'change' }]
-}
-
-const resolveRules = {
-  resolution: [{ required: true, message: '请选择解决方案', trigger: 'change' }]
-}
-
-onMounted(() => {
-  loadTree()
-  loadFolders()
-})
-
-// 加载目录列表
-const loadFolders = async () => {
+async function loadMetadata() {
+  if (!active.value || disposed) return
+  const token = generation, sequence = ++metadataSequence, project = projectId.value
+  metadataController?.abort(); metadataController = new AbortController(); metadataError.value = ''
   try {
-    const res = await getFolders(projectId.value)
-    folderOptions.value = res.data || []
+    const response = await getBugMetadata(project, { signal: metadataController.signal, silentError: true })
+    if (isCurrent(token) && sequence === metadataSequence) metadata.value = { ...emptyMetadata(), ...response.data }
   } catch (error) {
-    console.error('加载目录列表失败:', error)
-    ElMessage.error('加载目录列表失败')
+    if (isCurrent(token) && sequence === metadataSequence) { metadata.value = emptyMetadata(); metadataError.value = errorMessage(error) }
   }
 }
-
-// 加载目录树
-const loadTree = async () => {
-  if (linkedTreeDisposed || !(['BugManagement','BugManagementNew'].includes(route.name)) || !parseRequirementId(route.params.projectId)) return
-  const sequence = ++linkedTreeSequence
-  selectedNodeSequence++
-  currentBug.value = null
-  currentFolder.value = null
-  loading.value = true
+async function loadList() {
+  if (!active.value || disposed || state.value.filter_error || invalidViewLink.value) return
+  const token = generation, sequence = ++listSequence, project = projectId.value, params = bugApiParams(state.value)
+  listController?.abort(); listController = new AbortController(); loading.value = true; listError.value = ''; clearSelection()
   try {
-    if (route.query.requirement_id && !linkedRequirementId.value) throw new Error('需求筛选参数无效')
-    const params = linkedRequirementId.value ? {requirement_id:linkedRequirementId.value} : {}
-    const res = await getBugTree(projectId.value, params)
-    if (sequence !== linkedTreeSequence || linkedTreeDisposed) return
-    treeData.value = injectNodeKeys(res.data || [])
-    currentBug.value = null
-    currentFolder.value = null
-    const selectedId = parseRequirementId(route.query.bug_id)
-    const node = selectedId && findLinkedTreeNode(treeData.value, 'bug', selectedId)
-    if (node) {
-      await handleNodeClick(node)
-      await nextTick()
-      if (sequence === linkedTreeSequence && !linkedTreeDisposed) treeRef.value?.setCurrentKey(node._node_key, true)
-    }
+    const response = await getBugWorkbench(project, params, { signal: listController.signal, silentError: true })
+    if (!isCurrent(token) || sequence !== listSequence) return
+    if (!Array.isArray(response.data?.items)) throw new Error('缺陷列表响应无效')
+    rows.value = response.data.items; total.value = response.data.total; stats.value = response.data.stats || {}
+    if (state.value.page > Math.max(1, Math.ceil(total.value / state.value.per_page))) await changeQuery({ page: Math.max(1, Math.ceil(total.value / state.value.per_page)) }, true)
   } catch (error) {
-    if (sequence === linkedTreeSequence && !linkedTreeDisposed) { treeData.value = []; ElMessage.error(error.response?.data?.message || error.message || '关联列表加载失败') }
-  } finally {
-    if (sequence === linkedTreeSequence) loading.value = false
-  }
+    if (isCurrent(token) && sequence === listSequence) { listError.value = errorMessage(error); rows.value = []; total.value = 0; stats.value = {} }
+  } finally { if (isCurrent(token) && sequence === listSequence) loading.value = false }
 }
-watch(() => [route.query.requirement_id,route.query.bug_id], () => { if (['BugManagement','BugManagementNew'].includes(route.name)) loadTree() })
-onBeforeUnmount(() => { linkedTreeDisposed = true; linkedTreeSequence++ })
-
-// 搜索
-const handleSearch = () => {
-  // TODO: 实现搜索功能
-  ElMessage.info('搜索功能开发中...')
+async function refreshAll() { if (!active.value) return; await Promise.allSettled([loadMetadata(), loadList()]) }
+async function applySavedView(view, replace = false) {
+  if (!active.value || !positiveId(view?.id)) return
+  hydratedView = `${contextKey.value}:${view.id}`
+  viewError.value = ''
+  const base = currentQuery()
+  await navigateQuery({ ...toBugQuery(bugStateFromView(view.config || {})), view_id: String(view.id),
+    ...(base.projectName ? { projectName: base.projectName } : {}), ...(base.bug_id != null && base.bug_id !== '' ? { bug_id: base.bug_id } : {}) }, replace)
 }
-
-// 树节点点击
-const handleNodeClick = async (data) => {
-  const selection = ++selectedNodeSequence, treeSequence = linkedTreeSequence
-  const isCurrent = () => !linkedTreeDisposed && selection === selectedNodeSequence && treeSequence === linkedTreeSequence
-  if (data.type === 'bug') {
-    try {
-      const res = await getBug(projectId.value, data.raw_id)
-      if (!isCurrent()) return
-      currentBug.value = res.data
-      currentFolder.value = null
-    } catch (error) {
-      if (!isCurrent()) return
-      console.error('加载Bug详情失败:', error)
-      ElMessage.error('加载Bug详情失败')
-    }
-  } else if (data.type === 'folder') {
-    currentFolder.value = data
-    currentBug.value = null
-  }
+function clearView() {
+  viewError.value = ''; hydratedView = ''; ++viewSequence
+  const query = { ...toBugQuery(defaultBugQuery()), ...(route.query.projectName ? { projectName: route.query.projectName } : {}), ...(detailId.value ? { bug_id: String(detailId.value) } : {}) }
+  return navigateQuery(query)
 }
-
-// 点击整行时由 el-tree 自动 toggle 展开（expand-on-click-node="true"），
-// 这里不再手动处理展开逻辑，仅保留业务点击。
-
-// 给树上每个节点注入跨类型唯一的 key（type_rawId）
-// 因为 folder/bug 各自的 raw_id 来自不同表，仅用 raw_id 会撞 → setCurrentKey 等会跳错节点
-const injectNodeKeys = (nodes) => {
-  for (const n of nodes) {
-    n._node_key = `${n.type}_${n.raw_id ?? n.id}`
-    if (n.children && n.children.length) injectNodeKeys(n.children)
-  }
-  return nodes
-}
-
-// 获取节点统计信息
-const getNodeStats = (node) => {
-  if (!node.children || node.children.length === 0) return '0'
-  
-  let folderCount = 0
-  let bugCount = 0
-  
-  const countChildren = (children) => {
-    for (const child of children) {
-      if (child.type === 'folder') {
-        folderCount++
-        if (child.children) {
-          countChildren(child.children)
-        }
-      } else if (child.type === 'bug') {
-        bugCount++
-      }
-    }
-  }
-  
-  countChildren(node.children)
-  
-  const parts = []
-  if (folderCount > 0) parts.push(`${folderCount}目录`)
-  if (bugCount > 0) parts.push(`${bugCount}Bug`)
-  
-  return parts.join(', ') || '0'
-}
-
-// 添加操作
-const handleAddAction = (command) => {
-  if (command === 'folder') {
-    showCreateFolderDialog()
-  } else if (command === 'bug') {
-    showCreateBugDialog()
-  }
-}
-
-// 更多操作
-const handleMoreAction = async (command) => {
-  if (command === 'refresh') {
-    loadTree()
-    loadFolders()
-  } else if (command === 'init') {
-    try {
-      await initProjectFolders(projectId.value)
-      ElMessage.success('初始化成功')
-      loadTree()
-      loadFolders()
-    } catch (error) {
-      console.error('初始化失败:', error)
-      ElMessage.error('初始化失败')
-    }
-  }
-}
-
-// 目录操作
-const handleFolderAction = (command, folder) => {
-  switch (command) {
-    case 'addFolder':
-      showCreateFolderDialog(folder.raw_id || folder.id)
-      break
-    case 'addBug':
-      showCreateBugDialog(folder.raw_id || folder.id)
-      break
-    case 'rename':
-      editFolder(folder)
-      break
-    case 'move':
-      showMoveFolderDialog(folder)
-      break
-    case 'delete':
-      deleteFolderConfirm(folder)
-      break
-  }
-}
-
-// Bug操作
-const handleBugAction = (command, bug) => {
-  switch (command) {
-    case 'edit':
-      editBug(bug)
-      break
-    case 'resolve':
-      currentBug.value = bug
-      showResolveDialog()
-      break
-    case 'reopen':
-      reopenBugConfirm(bug)
-      break
-    case 'delete':
-      deleteBugConfirm(bug)
-      break
-  }
-}
-
-// 显示创建目录对话框
-const showCreateFolderDialog = (parentId = null) => {
-  folderDialogTitle.value = '新建目录'
-  folderForm.value = {
-    id: null,
-    name: '',
-    description: '',
-    parent_id: parentId,
-    type: 'bug'
-  }
-  folderDialogVisible.value = true
-  nextTick(() => {
-    folderFormRef.value?.clearValidate()
-  })
-}
-
-// 编辑目录
-const editFolder = (folder) => {
-  folderDialogTitle.value = '编辑目录'
-  folderForm.value = {
-    id: folder.raw_id || folder.id,
-    name: folder.name,
-    description: folder.description,
-    parent_id: folder.parent_id,
-    type: 'bug'
-  }
-  folderDialogVisible.value = true
-}
-
-// 移动目录
-const showMoveFolderDialog = (folder) => {
-  movingFolder.value = folder
-  moveTargetParentId.value = folder.parent_id || null
-  const folderId = folder.raw_id || folder.id
-  const filterSelfAndChildren = (nodes) => {
-    return nodes
-      .filter(n => n.type === 'folder' && (n.raw_id || n.id) !== folderId)
-      .map(n => ({
-        id: n.raw_id || n.id,
-        name: n.name,
-        children: n.children ? filterSelfAndChildren(n.children) : []
-      }))
-  }
-  moveFolderOptions.value = filterSelfAndChildren(treeData.value)
-  moveFolderDialogVisible.value = true
-}
-
-const submitMoveFolder = async () => {
-  if (!movingFolder.value) return
-  const folderId = movingFolder.value.raw_id || movingFolder.value.id
-  submitting.value = true
+async function hydrateSavedView() {
+  const id = activeViewId.value, key = `${contextKey.value}:${id}`
+  if (!id || route.query.view_dirty === '1' || hydratedView === key) return false
+  const token = generation, sequence = ++viewSequence
+  viewError.value = ''; loading.value = true
   try {
-    await updateFolder(projectId.value, folderId, { parent_id: moveTargetParentId.value })
-    ElMessage.success('移动成功')
-    moveFolderDialogVisible.value = false
-    loadTree()
-    loadFolders()
+    const response = await getBugViews(projectId.value, {}, { silentError: true })
+    if (!isCurrent(token) || sequence !== viewSequence || activeViewId.value !== id || route.query.view_dirty === '1') return true
+    const views = Array.isArray(response.data) ? response.data : response.data.items || []
+    const view = views.find(item => item.id === id)
+    if (!view) throw new Error('视图不存在或你没有访问权限，请选择其他视图。')
+    hydratedView = key
+    const beforeList = listSequence
+    await applySavedView(view, true)
+    await nextTick()
+    if (isCurrent(token) && listSequence === beforeList) await loadList()
   } catch (error) {
-    console.error('移动失败:', error)
-    ElMessage.error('移动失败')
-  } finally {
-    submitting.value = false
-  }
+    if (isCurrent(token) && sequence === viewSequence) { viewError.value = errorMessage(error); rows.value = []; total.value = 0; stats.value = {} }
+  } finally { if (isCurrent(token) && sequence === viewSequence) loading.value = false }
+  return true
 }
+async function retryView() { hydratedView = ''; if (!await hydrateSavedView()) await loadList() }
 
-// 提交目录表单
-const submitFolder = async () => {
-  if (!folderFormRef.value) return
-
-  await folderFormRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    submitting.value = true
-    try {
-      if (folderForm.value.id) {
-        await updateFolder(projectId.value, folderForm.value.id, folderForm.value)
-        ElMessage.success('更新成功')
-      } else {
-        await createFolder(projectId.value, folderForm.value)
-        ElMessage.success('创建成功')
-      }
-      folderDialogVisible.value = false
-      loadTree()
-      loadFolders() // 刷新目录列表
-    } catch (error) {
-      console.error('操作失败:', error)
-      ElMessage.error(folderForm.value.id ? '更新失败' : '创建失败')
-    } finally {
-      submitting.value = false
-    }
+function openDetail(id, event) {
+  if (!positiveId(id) || !active.value) return
+  if (!detailId.value) triggerElement = event?.currentTarget || null
+  return navigateQuery({ ...currentQuery(), bug_id: String(id) })
+}
+async function closeDetail() {
+  const query = currentQuery(); delete query.bug_id
+  await navigateQuery(query)
+  if (!detailId.value) { detailFullscreen.value = false; await nextTick(); if (triggerElement?.isConnected) triggerElement.focus(); else listArea.value?.focus() }
+}
+function handleDetailEscape(event) { if (event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); closeDetail() }
+function onDetailLoaded(bug) {
+  if (!active.value || bug.id !== detailId.value || Number(bug.project_id) !== projectId.value) return
+  selectedDetail.value = bug
+  const key = `${contextKey.value}:${bug.id}`
+  if (viewed.has(key)) return
+  viewed.add(key)
+  const token = generation
+  updateBugPersonal(projectId.value, bug.id, { viewed: true }, { silentError: true }).catch(() => {
+    if (isCurrent(token) && detailId.value === bug.id) notice.value = { text: '详情已打开，但最近浏览记录未更新。' }
   })
 }
-
-// 删除目录确认
-const deleteFolderConfirm = (folder) => {
-  ElMessageBox.confirm(
-    `确定要删除目录"${folder.name}"吗？`,
-    '删除确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    try {
-      await deleteFolder(projectId.value, folder.raw_id || folder.id)
-      ElMessage.success('删除成功')
-      loadTree()
-    } catch (error) {
-      console.error('删除失败:', error)
-      ElMessage.error('删除失败')
-    }
-  }).catch(() => {})
+function onDetailSaved(bug) {
+  if (!active.value || Number(bug.project_id) !== projectId.value) return
+  if (detailId.value === bug.id) selectedDetail.value = bug
+  loadList()
 }
-
-// 显示创建Bug对话框
-const showCreateBugDialog = (folderId = null) => {
-  bugDialogTitle.value = '新建Bug'
-  bugForm.value = {
-    id: null,
-    title: '',
-    description: '',
-    status: 'open',
-    priority: 'medium',
-    severity: 'normal',
-    category: '',
-    module: '',
-    environment: '',
-    version: '',
-    folder_id: folderId,
-    steps_to_reproduce: '',
-    expected_result: '',
-    actual_result: ''
+async function onDetailDeleted(id) {
+  if (detailId.value === id) {
+    deletedDetailId = id
+    try { await closeDetail() } finally { deletedDetailId = null }
   }
-  bugDialogVisible.value = true
+  notice.value = { text: '缺陷已删除。' }; await loadList()
 }
+const detailLink = id => new URL(router.resolve({ path: route.path, query: { ...currentQuery(), bug_id: String(id) } }).href, window.location.origin).href
+async function copyDetailLink() {
+  if (!detailId.value || copyingLink.value) return
+  const token = generation, id = detailId.value; copyingLink.value = true
+  try { await navigator.clipboard.writeText(detailLink(id)); if (isCurrent(token) && detailId.value === id) ElMessage.success('缺陷链接已复制') }
+  catch { if (isCurrent(token) && detailId.value === id) ElMessage.warning('复制失败，请复制浏览器地址栏中的链接。') }
+  finally { if (isCurrent(token)) copyingLink.value = false }
+}
+async function copySelectedLinks() {
+  const token = generation
+  try { await navigator.clipboard.writeText(selectedRows.value.map(row => detailLink(row.id)).join('\n')); if (isCurrent(token)) ElMessage.success('所选缺陷链接已复制') }
+  catch { if (isCurrent(token)) ElMessage.warning('复制失败，请打开详情后从地址栏复制链接。') }
+}
+function returnToRequirement() { if (state.value.requirement_id) router.push({ name: 'RequirementDetail', params: { projectId: projectId.value, reqId: state.value.requirement_id }, query: { projectName: route.query.projectName } }) }
 
-// 编辑Bug
-const editBug = (bug) => {
-  bugDialogTitle.value = '编辑Bug'
-  bugForm.value = {
-    id: bug.raw_id || bug.id,
-    title: bug.title,
-    description: bug.description,
-    status: bug.status,
-    priority: bug.priority,
-    severity: bug.severity,
-    category: bug.category,
-    module: bug.module,
-    environment: bug.environment,
-    version: bug.version,
-    folder_id: bug.folder_id,
-    steps_to_reproduce: bug.steps_to_reproduce,
-    expected_result: bug.expected_result,
-    actual_result: bug.actual_result
+const createVisible = ref(false), createForm = ref(newBugForm()), createFormRef = ref(null), formKey = ref(0)
+const creating = ref(false), createError = ref(''), continuousCreate = ref(false), createBaseline = ref('')
+const draftsVisible = ref(false), drafts = ref([]), draftError = ref('')
+let activeDraftId = null, createRequestId = newBugRequestId(), submittedFingerprint = '', createLeavePromise = null
+const createDirty = computed(() => createVisible.value && JSON.stringify(createForm.value) !== createBaseline.value)
+function resetCreateForm() {
+  createForm.value = newBugForm()
+  if (state.value.requirement_id) createForm.value.related_requirement_ids = [state.value.requirement_id]
+  createBaseline.value = JSON.stringify(createForm.value); createRequestId = newBugRequestId(); submittedFingerprint = ''; activeDraftId = null
+  createError.value = ''; formKey.value++
+}
+function openCreate() { if (!active.value || !permissions.value.create) return; continuousCreate.value = false; resetCreateForm(); createVisible.value = true }
+function normalizeCreateBaseline(html) { if (createBaseline.value) { const baseline = JSON.parse(createBaseline.value); baseline.description = html; createBaseline.value = JSON.stringify(baseline) } }
+function openDrafts() {
+  if (!active.value || !permissions.value.create) return
+  drafts.value = []; draftError.value = ''; draftsVisible.value = true
+  try { drafts.value = getBugDrafts(userId.value, projectId.value) } catch { draftError.value = '本地草稿读取失败，请检查浏览器存储后重试。' }
+}
+function saveDraft() {
+  if (!active.value || !createVisible.value || creating.value) return false
+  try {
+    const form = { ...createForm.value, description: createFormRef.value?.getCleanDescription?.() ?? createForm.value.description }
+    const saved = saveBugDraft(userId.value, projectId.value, { id: activeDraftId, request_id: createRequestId, request_fingerprint: submittedFingerprint, form })
+    activeDraftId = saved.id; createBaseline.value = JSON.stringify(createForm.value); createError.value = ''; ElMessage.success('已保存到本地草稿箱'); return true
+  } catch (error) { createError.value = errorMessage(error); return false }
+}
+function restoreDraft(draft) {
+  if (!active.value || !permissions.value.create) return
+  createForm.value = { ...newBugForm(), ...clone(draft.form) }; activeDraftId = draft.id; createRequestId = draft.request_id || newBugRequestId()
+  submittedFingerprint = draft.request_fingerprint || ''; createBaseline.value = JSON.stringify(createForm.value); createError.value = ''; continuousCreate.value = false
+  formKey.value++; draftsVisible.value = false; createVisible.value = true
+}
+async function removeDraft(draft) {
+  const token = generation
+  try {
+    await confirm(`删除本地草稿「${draft.form.title || '未命名缺陷'}」？`, '删除草稿', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    if (!isCurrent(token)) return
+    deleteBugDraft(userId.value, projectId.value, draft.id); drafts.value = getBugDrafts(userId.value, projectId.value)
+  } catch (error) { if (error instanceof Error && isCurrent(token)) draftError.value = errorMessage(error) }
+}
+const formatDraftTime = value => value ? new Date(value).toLocaleString() : ''
+async function confirmCreateLeave() {
+  if (creating.value) return false
+  if (!createDirty.value) return true
+  if (createLeavePromise) return createLeavePromise
+  createLeavePromise = (async () => { try { await confirm('尚未创建的内容将丢失，确定放弃吗？', '放弃新建缺陷', { type: 'warning', confirmButtonText: '放弃', cancelButtonText: '继续编辑' }); return true } catch { return false } finally { createLeavePromise = null } })()
+  return createLeavePromise
+}
+async function closeCreate(done) { if (await confirmCreateLeave()) { createVisible.value = false; if (typeof done === 'function') done() } }
+async function submitCreate() {
+  if (!active.value || creating.value || !createVisible.value || !permissions.value.create) return false
+  const token = generation, project = projectId.value, user = userId.value
+  creating.value = true; createError.value = ''
+  try {
+    if (!await createFormRef.value?.validate() || !isCurrent(token)) return false
+    const payload = { ...Object.fromEntries(Object.keys(newBugForm()).map(field => [field, clone(createForm.value[field])])), title: createForm.value.title.trim(), description: createFormRef.value?.getCleanDescription?.() ?? createForm.value.description }
+    const fingerprint = JSON.stringify(payload)
+    if (submittedFingerprint && submittedFingerprint !== fingerprint) createRequestId = newBugRequestId()
+    submittedFingerprint = fingerprint
+    const response = await createBug(project, { ...payload, client_request_id: createRequestId }, { silentError: true })
+    if (!isCurrent(token)) return true
+    if (activeDraftId) { try { deleteBugDraft(user, project, activeDraftId) } catch { ElMessage.warning('缺陷已创建，但本地草稿清理失败，请勿重复提交。') } }
+    if (continuousCreate.value) resetCreateForm(); else createVisible.value = false
+    notice.value = { text: '缺陷创建成功；列表继续保留当前筛选条件。', id: response.data.id }
+    await loadList(); return true
+  } catch (error) { if (isCurrent(token)) createError.value = errorMessage(error); return false }
+  finally { if (isCurrent(token)) creating.value = false }
+}
+async function guardLeave(to) {
+  if (!active.value) return true
+  const token = generation
+  if (createVisible.value && !await confirmCreateLeave()) return false
+  const detailChanges = to.path !== route.path || String(to.query.bug_id || '') !== String(route.query.bug_id || '')
+  if (detailChanges && detailRef.value && detailId.value !== deletedDetailId && !await detailRef.value.beforeClose()) return false
+  if (!isCurrent(token)) return false
+  if (createVisible.value) createVisible.value = false
+  return true
+}
+onBeforeRouteLeave(guardLeave)
+onBeforeRouteUpdate(guardLeave)
+function beforeUnload(event) {
+  if (createDirty.value || creating.value || detailRef.value?.isDirty || detailRef.value?.saving) { event.preventDefault(); event.returnValue = '' }
+}
+watch(() => [contextKey.value, JSON.stringify(state.value), activeViewId.value, route.query.view_dirty, JSON.stringify(invalidLinkFields.value)], async (current, previous) => {
+  const contextChanged = !previous || current[0] !== previous[0]
+  if (contextChanged) {
+    generation++; listSequence++; metadataSequence++; viewSequence++; navigationSequence++; pendingQuery = null
+    listController?.abort(); metadataController?.abort(); clearTimeout(searchTimer); hydratedView = ''; viewed.clear()
+    rows.value = []; total.value = 0; stats.value = {}; selectedDetail.value = null; metadata.value = emptyMetadata(); metadataError.value = ''; listError.value = ''; viewError.value = ''
+    createVisible.value = false; draftsVisible.value = false; creating.value = false; copyingLink.value = false; detailFullscreen.value = false; notice.value = null; clearSelection()
+    if (active.value) loadMetadata()
   }
-  bugDialogVisible.value = true
-}
-
-// 编辑当前Bug
-const editCurrentBug = () => {
-  if (currentBug.value) {
-    editBug(currentBug.value)
+  keywordInput.value = state.value.keyword
+  if (!active.value) return
+  if (state.value.filter_error || invalidViewLink.value) {
+    listSequence++; listController?.abort(); loading.value = false; rows.value = []; total.value = 0; stats.value = {}
+    return
   }
-}
-
-// 提交Bug表单
-const submitBug = async () => {
-  if (!bugFormRef.value) return
-
-  await bugFormRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    submitting.value = true
-    try {
-      if (bugForm.value.id) {
-        await updateBug(projectId.value, bugForm.value.id, bugForm.value)
-        ElMessage.success('更新成功')
-      } else {
-        await createBug(projectId.value, bugForm.value)
-        ElMessage.success('创建成功')
-      }
-      bugDialogVisible.value = false
-      loadTree()
-      if (currentBug.value && bugForm.value.id === currentBug.value.id) {
-        const res = await getBug(projectId.value, bugForm.value.id)
-        currentBug.value = res.data
-      }
-    } catch (error) {
-      console.error('操作失败:', error)
-      ElMessage.error(bugForm.value.id ? '更新失败' : '创建失败')
-    } finally {
-      submitting.value = false
-    }
-  })
-}
-
-// 删除Bug确认
-const deleteBugConfirm = (bug) => {
-  const bugToDelete = bug || currentBug.value
-  if (!bugToDelete) return
-
-  ElMessageBox.confirm(
-    `确定要删除Bug"${bugToDelete.title || bugToDelete.name}"吗？`,
-    '删除确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    try {
-      await deleteBug(projectId.value, bugToDelete.raw_id || bugToDelete.id)
-      ElMessage.success('删除成功')
-      loadTree()
-      if (currentBug.value && (currentBug.value.id === bugToDelete.id || currentBug.value.id === bugToDelete.raw_id)) {
-        currentBug.value = null
-      }
-    } catch (error) {
-      console.error('删除失败:', error)
-      ElMessage.error('删除失败')
-    }
-  }).catch(() => {})
-}
-
-// 删除当前Bug
-const deleteCurrentBug = () => {
-  deleteBugConfirm(currentBug.value)
-}
-
-// 显示解决对话框
-const showResolveDialog = () => {
-  resolveForm.value = {
-    resolution: 'fixed',
-    resolution_note: ''
-  }
-  resolveDialogVisible.value = true
-}
-
-// 提交解决
-const submitResolve = async () => {
-  if (!resolveFormRef.value) return
-
-  await resolveFormRef.value.validate(async (valid) => {
-    if (!valid) return
-
-    submitting.value = true
-    try {
-      await resolveBug(projectId.value, currentBug.value.id, resolveForm.value)
-      ElMessage.success('Bug已解决')
-      resolveDialogVisible.value = false
-      loadTree()
-      const res = await getBug(projectId.value, currentBug.value.id)
-      currentBug.value = res.data
-    } catch (error) {
-      console.error('解决失败:', error)
-      ElMessage.error('解决失败')
-    } finally {
-      submitting.value = false
-    }
-  })
-}
-
-// 重新打开Bug确认
-const reopenBugConfirm = (bug) => {
-  const bugToReopen = bug || currentBug.value
-  if (!bugToReopen) return
-
-  ElMessageBox.confirm(
-    '确定要重新打开这个Bug吗？',
-    '确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    try {
-      await reopenBug(projectId.value, bugToReopen.raw_id || bugToReopen.id)
-      ElMessage.success('Bug已重新打开')
-      loadTree()
-      if (currentBug.value && (currentBug.value.id === bugToReopen.id || currentBug.value.id === bugToReopen.raw_id)) {
-        const res = await getBug(projectId.value, bugToReopen.raw_id || bugToReopen.id)
-        currentBug.value = res.data
-      }
-    } catch (error) {
-      console.error('重新打开失败:', error)
-      ElMessage.error('重新打开失败')
-    }
-  }).catch(() => {})
-}
-
-// 状态相关
-const getStatusType = (status) => {
-  const typeMap = {
-    open: 'warning',
-    in_progress: 'primary',
-    resolved: 'success',
-    closed: 'info',
-    reopened: 'danger'
-  }
-  return typeMap[status] || 'info'
-}
-
-const getStatusText = (status) => {
-  const textMap = {
-    open: '待处理',
-    in_progress: '处理中',
-    resolved: '已解决',
-    closed: '已关闭',
-    reopened: '重新打开'
-  }
-  return textMap[status] || status
-}
-
-const getStatusShort = (status) => {
-  const textMap = {
-    open: '待处理',
-    in_progress: '处理中',
-    resolved: '已解决',
-    closed: '已关闭',
-    reopened: '重开'
-  }
-  return textMap[status] || status
-}
-
-// 优先级相关
-const getPriorityType = (priority) => {
-  const typeMap = {
-    low: 'info',
-    medium: '',
-    high: 'warning',
-    critical: 'danger'
-  }
-  return typeMap[priority] || 'info'
-}
-
-const getPriorityText = (priority) => {
-  const textMap = {
-    low: '低',
-    medium: '中',
-    high: '高',
-    critical: '紧急'
-  }
-  return textMap[priority] || priority
-}
-
-const getPriorityShort = (priority) => {
-  const textMap = {
-    low: 'P3',
-    medium: 'P2',
-    high: 'P1',
-    critical: 'P0'
-  }
-  return textMap[priority] || priority
-}
-
-// 严重程度相关
-const getSeverityType = (severity) => {
-  const typeMap = {
-    trivial: 'info',
-    minor: '',
-    normal: 'primary',
-    major: 'warning',
-    critical: 'danger'
-  }
-  return typeMap[severity] || 'info'
-}
-
-const getSeverityText = (severity) => {
-  const textMap = {
-    trivial: '轻微',
-    minor: '次要',
-    normal: '一般',
-    major: '严重',
-    critical: '致命'
-  }
-  return textMap[severity] || severity
-}
-
-// 解决方案相关
-const getResolutionText = (resolution) => {
-  const textMap = {
-    fixed: '已修复',
-    wont_fix: '不修复',
-    duplicate: '重复',
-    cannot_reproduce: '无法复现',
-    by_design: '按设计'
-  }
-  return textMap[resolution] || resolution
-}
+  if (current[3] === '1' && previous?.[3] !== '1') { viewSequence++; viewError.value = '' }
+  const token = generation
+  if (await hydrateSavedView()) return
+  if (!isCurrent(token)) return
+  const previousState = previous ? JSON.parse(previous[1]) : null
+  if (contextChanged || !previousState || previousState.filter_error || current[2] !== previous[2] || current[3] !== previous[3] || current[4] !== previous[4] || JSON.stringify(bugApiParams(previousState)) !== JSON.stringify(bugApiParams(state.value))) await loadList()
+}, { immediate: true, flush: 'sync' })
+watch(detailId, () => { selectedDetail.value = null; copyingLink.value = false; viewed.clear(); if (!detailId.value) detailFullscreen.value = false })
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => { disposed = true; generation++; listSequence++; metadataSequence++; viewSequence++; listController?.abort(); metadataController?.abort(); clearTimeout(searchTimer); window.removeEventListener('beforeunload', beforeUnload) })
 </script>
 
 <style scoped>
-.bug-management-layout {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--el-bg-color-page);
-}
-
-/* 中间面板 */
-.middle-panel {
-  width: 350px;
-  background: var(--el-bg-color);
-  border-right: 1px solid var(--el-border-color-light);
-  display: flex;
-  flex-direction: column;
-}
-
-.panel-header {
-  padding: 15px;
-  border-bottom: 1px solid var(--el-border-color-light);
-  display: flex;
-  gap: 10px;
-}
-
-.header-actions {
-  display: flex;
-  gap: 5px;
-}
-
-.tree-container {
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px;
-}
-
-.tree-node {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding-right: 10px;
-}
-
-.node-content {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-
-.node-icon {
-  font-size: 16px;
-  color: var(--el-text-color-secondary);
-  flex-shrink: 0;
-}
-
-.folder-icon {
-  color: var(--el-color-warning);
-}
-
-.priority-tag {
-  font-size: 10px;
-  padding: 0 4px;
-  flex-shrink: 0;
-  font-weight: bold;
-}
-
-.status-tag {
-  font-size: 10px;
-  padding: 0 4px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.node-label {
-  font-size: 14px;
-  color: var(--el-text-color-regular);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-
-.node-count {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-left: 5px;
-  flex-shrink: 0;
-}
-
-.node-actions {
-  opacity: 0;
-  transition: opacity 0.3s;
-  flex-shrink: 0;
-}
-
-.tree-node:hover .node-actions {
-  opacity: 1;
-}
-
-.action-icon {
-  cursor: pointer;
-  color: var(--el-text-color-secondary);
-  font-size: 16px;
-  transition: color 0.3s;
-}
-
-.action-icon:hover {
-  color: var(--el-color-primary);
-}
-
-/* 右侧面板 */
-.right-panel {
-  flex: 1;
-  background: var(--el-bg-color);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.empty-state {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.bug-detail-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.detail-header {
-  padding: 20px;
-  border-bottom: 1px solid var(--el-border-color-light);
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-}
-
-.detail-title {
-  margin-bottom: 15px;
-}
-
-.title-tags {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.detail-title h3 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.detail-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.detail-actions .el-button {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: white;
-}
-
-.detail-actions .el-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  border-color: rgba(255, 255, 255, 0.5);
-}
-
-.detail-content {
-  flex: 1;
-  padding: 20px;
-}
-
-.detail-section {
-  margin-bottom: 25px;
-}
-
-.section-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  margin-bottom: 12px;
-  padding-left: 10px;
-  border-left: 3px solid var(--el-color-primary);
-}
-
-.content-box {
-  padding: 15px;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
-  border: 1px solid var(--el-border-color-light);
-  color: var(--el-text-color-regular);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.steps-box pre {
-  margin: 0;
-  font-family: inherit;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.result-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--el-text-color-regular);
-  margin-bottom: 8px;
-}
-
-.expected-box {
-  border-left: 3px solid var(--el-color-success);
-}
-
-.actual-box {
-  border-left: 3px solid var(--el-color-danger);
-}
-
-/* 树形组件样式 */
-:deep(.el-tree-node__content) {
-  height: 30px;
-  border-radius: 4px;
-}
-
-/* 让所有层级的整行都满宽，hover/选中阴影在 1 级、2 级、3 级看起来等宽 */
-:deep(.el-tree-node__children) {
-  padding-left: 0;
-}
-
-:deep(.el-tree-node__content:hover) {
-  background-color: var(--el-fill-color-light);
-}
-
-:deep(.el-tree-node.is-current > .el-tree-node__content) {
-  background-color: #e6f7ff;
-  color: var(--el-color-primary);
-}
-
-/* 描述列表样式 */
-:deep(.el-descriptions__label) {
-  font-weight: 500;
-}
-
-/* 滚动条样式 */
-.tree-container::-webkit-scrollbar,
-.detail-content::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.tree-container::-webkit-scrollbar-thumb,
-.detail-content::-webkit-scrollbar-thumb {
-  background: var(--el-border-color);
-  border-radius: 3px;
-}
-
-.tree-container::-webkit-scrollbar-thumb:hover,
-.detail-content::-webkit-scrollbar-thumb:hover {
-  background: var(--el-text-color-placeholder);
-}
-
-/* 响应式 */
-@media (max-width: 1200px) {
-  .middle-panel {
-    width: 300px;
-  }
-}
+.bug-layout{display:flex;flex:1;min-height:0;overflow:hidden;color:#1f2329;--el-color-primary:#3370ff;--el-border-radius-base:6px}.bug-workbench{position:relative;min-width:0;flex:1;padding:20px 24px 16px;background:#f5f6f8;display:flex;flex-direction:column;gap:16px;overflow:hidden}.page-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-shrink:0}.page-heading h1{margin:0;font-size:21px;font-weight:600;line-height:28px}.page-heading p{margin:5px 0 0;color:#646a73;font-size:12px}.heading-actions{display:flex;gap:10px}.heading-actions .el-button{margin:0}.section-caption{display:flex;justify-content:space-between;color:#646a73;font-size:12px;margin-bottom:8px}.section-caption span+span{color:#9297a0}.overview-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.overview-card{background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:13px 16px;display:flex;align-items:center;justify-content:space-between}.overview-card>span{font-size:13px;display:flex;align-items:center;gap:8px}.overview-card i{width:7px;height:7px;border-radius:50%;background:#7e91b3}.overview-card i.completed{background:#30a46c}.overview-card i.participants{background:#3370ff}.overview-card i.mine{background:#9a72d9}.overview-card strong{font-size:24px;font-weight:600}.list-panel{display:flex;flex-direction:column;min-height:0;flex:1;border:1px solid #e5e6eb;border-radius:10px;background:#fff;overflow:hidden}.scope-tabs{display:flex;align-items:center;padding:0 22px;gap:25px;border-bottom:1px solid #e5e6eb;overflow-x:auto;flex-shrink:0}.scope-tabs button{font:inherit;font-size:13px;line-height:47px;background:none;border:0;border-bottom:2px solid transparent;white-space:nowrap;color:#646a73;cursor:pointer;padding:0 1px}.scope-tabs button.active{color:#3370ff;border-color:#3370ff;font-weight:600}.scope-tabs button:focus-visible,.bug-name:focus-visible{outline:2px solid #3370ff;outline-offset:-2px}.view-toolbar,.query-toolbar{display:flex;align-items:center;gap:10px;padding:13px 22px 0;flex-wrap:wrap;flex-shrink:0}.query-toolbar{padding-bottom:13px}.search-input{width:260px}.sort-select{width:195px}.group-select{width:150px}.toolbar-spacer{flex:1}.query-toolbar>.el-button,.view-toolbar>.el-button{margin:0}.filter-editor{display:flex;flex-direction:column;gap:9px}.filter-editor p{margin:0;color:#9297a0;font-size:12px}.filter-editor label,.display-editor label{font-size:12px;color:#646a73;margin-top:3px}.filter-editor>.el-select{width:100%}.popover-footer{display:flex;justify-content:flex-end;margin-top:6px;border-top:1px solid #eef0f3;padding-top:12px}.display-editor{display:flex;flex-direction:column;gap:6px}.display-editor>strong{margin-bottom:6px}.display-editor>.el-checkbox{margin-right:0;height:27px}.condition-chips{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:0 22px 12px}.group-navigation{display:flex;gap:8px;padding:0 22px 12px;overflow-x:auto;flex-shrink:0}.group-navigation button{white-space:nowrap;border:1px solid #e5e6eb;border-radius:5px;background:#fff;font-size:12px;padding:6px 10px;color:#646a73;cursor:pointer}.group-navigation button.active{background:#eff4ff;color:#3370ff;border-color:#c7d8ff}.group-navigation b{font-weight:500;margin-left:5px}.relation-notice,.list-notice,.selection-bar{display:flex;align-items:center;gap:10px;background:#f0f5ff;color:#425b87;padding:8px 22px;font-size:12px;flex-shrink:0}.selection-bar{background:#f8faff;border-top:1px solid #edf0f5}.list-notice>.el-button:last-child{margin-left:auto}.table-area{flex:1;min-height:180px;overflow:auto;outline:none}.list-skeleton{padding:24px}.bug-table{--el-table-header-bg-color:#fafbfc;--el-table-header-text-color:#646a73;--el-table-border-color:#eef0f3;font-size:13px}.bug-table :deep(.el-table__cell){padding:10px 0}.bug-table.compact :deep(.el-table__cell){padding:5px 0}.bug-table.comfortable :deep(.el-table__cell){padding:17px 0}.bug-table :deep(.selected-bug){--el-table-tr-bg-color:#f0f5ff}.bug-name{display:flex;gap:10px;align-items:flex-start;padding:4px 0;border:0;background:none;text-align:left;color:#1f2329;cursor:pointer;max-width:100%;font:inherit}.bug-icon{display:flex;width:23px;height:23px;align-items:center;justify-content:center;color:#e36d65;background:#fff1ef;border-radius:5px;margin-top:2px;flex-shrink:0}.bug-icon svg{width:15px;height:15px}.bug-name>span+span{min-width:0}.bug-name strong{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bug-name:hover strong{color:#3370ff}.bug-name small{display:block;color:#9297a0;font-size:11px;line-height:18px;margin-top:3px}.priority{font-size:12px;font-weight:600;padding:4px 7px;background:#f3f5f8;color:#66778e;border-radius:4px}.priority.critical{background:#fff0ef;color:#d94f46}.priority.high{background:#fff5e8;color:#d38619}.priority.medium{background:#edf4ff;color:#427cce}.list-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 22px;border-top:1px solid #e5e6eb;font-size:12px;color:#646a73;flex-shrink:0}.error-state{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:240px;text-align:center;padding:24px;color:#646a73}.error-state>.el-icon{font-size:28px;color:#d99d35}.error-state h3{font-size:15px;margin:12px 0 6px}.error-state p{font-size:13px;margin:0 0 14px}.detail-backdrop{position:absolute;inset:0;background:rgba(31,35,41,.12);z-index:20}.detail-panel{position:absolute;right:0;top:0;bottom:0;width:min(860px,calc(100% - 36px));background:#fff;box-shadow:-8px 0 30px rgba(31,35,41,.13);z-index:21;display:flex;flex-direction:column;min-height:0}.detail-panel.fullscreen{width:100%;left:0}.detail-header{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;border-bottom:1px solid #e5e6eb;padding:19px 24px;flex-shrink:0}.detail-title{min-width:0}.detail-title small{font-size:12px;color:#9297a0}.detail-title h2{font-size:17px;line-height:1.5;margin:5px 0 4px;word-break:break-word}.detail-title>span{font-size:12px;color:#646a73}.detail-navigation{display:flex;gap:5px;align-items:center;flex-shrink:0}.detail-navigation .el-button{margin:0;padding:7px;min-height:28px}.neighbor-caption{font-size:11px;color:#9297a0;margin-right:3px}.detail-hint{font-size:12px;color:#7b8290;background:#fafbfc;margin:0;padding:8px 24px}.detail-panel :deep(.bug-detail-content){flex:1;min-height:0;overflow-y:auto;padding:20px 24px}.create-footer{display:flex;gap:10px;align-items:center}.create-footer>span{flex:1}.create-footer .el-button{margin:0}.draft-caption{font-size:12px;color:#9297a0}.draft-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid #eef0f3;padding:14px 0}.draft-row>div{flex:1;min-width:0}.draft-row strong{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}.draft-row small{display:block;font-size:12px;color:#9297a0;margin-top:4px}@media(max-width:1000px){.bug-workbench{padding:16px}.scope-tabs{gap:17px}.detail-header{flex-direction:column}.detail-navigation{align-self:flex-end}.query-toolbar,.view-toolbar{padding-left:16px;padding-right:16px}.overview-card{padding:12px}.overview-card strong{font-size:21px}}@media(max-width:650px){.overview-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.heading-actions{gap:4px}.page-heading p{display:none}.detail-panel{width:100%}.list-footer{flex-wrap:wrap}.create-footer{flex-wrap:wrap}.search-input{width:100%}.scope-tabs{padding:0 16px}.sort-select{width:175px}}
 </style>

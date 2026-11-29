@@ -131,7 +131,7 @@ def test_aggregates_independent_step_sources_and_current_inventory(app, client):
     assert stats["execution_count"] == 4
     assert stats["pass_rate"] == 50 and stats["avg_duration"] == 2.5
     assert (stats["project_count"], stats["api_count"], stats["test_case_count"], stats["api_test_case_count"]) == (1, 2, 1, 1)
-    assert (stats["folder_count"], stats["requirement_count"], stats["bug_count"], stats["open_bug_count"]) == (1, 1, 3, 2)
+    assert (stats["folder_count"], stats["requirement_count"], stats["bug_count"], stats["open_bug_count"]) == (1, 1, 3, 3)
     assert stats["api_coverage"] == 50 and stats["covered_api_count"] == 1
     assert data["comparison"]["execution_count"] == {"current": 4, "previous": 2, "delta": 2, "change_percent": 100}
     assert data["comparison"]["pass_rate"]["delta"] == -50
@@ -170,6 +170,20 @@ def test_empty_data_has_zero_counts_and_null_rates(client):
     assert data["comparison"]["pass_rate"]["delta"] is None
     assert data["recent_executions"] == []
     assert data["evaluations"]["total"] == 0 and data["evaluations"]["pass_rate"] is None
+
+
+def test_bug_inventory_counts_verification_and_deferred_work_as_unfinished(app, client):
+    states = ['open', 'in_progress', 'resolved', 'reopened', 'on_hold', 'deferred', 'closed', 'invalid', 'terminated']
+    with app.app_context():
+        for state in states:
+            db.session.add(Bug(project_id=1, reporter_id=1, title=state, status=state, priority='high'))
+        db.session.add(Bug(project_id=2, reporter_id=2, title='Private', status='open', priority='critical'))
+        db.session.commit()
+    data = overview(client)
+    assert data['stats']['bug_count'] == 9
+    assert data['stats']['open_bug_count'] == data['stats']['critical_bug_count'] == 6
+    assert data['project_health'][0]['open_bug_count'] == 6
+    assert {row['status']: row['count'] for row in data['bug_distribution']} == {state: 1 for state in states}
 
 
 def test_evaluation_type_metrics_include_status_counts_in_same_window(app, client):

@@ -217,8 +217,10 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
     with app.app_context():
         db.create_all()
         from app.migrations.auth_migration import check_auth_schema
+        from app.migrations.bug_workbench_migration import check_bug_workbench_schema
         from app.services.auth.session import activate_policy
         check_auth_schema()
+        check_bug_workbench_schema()
         activate_policy()
         from app.migrations.api_engine_migration import migrate_api_engine_schema
         migrate_api_engine_schema()

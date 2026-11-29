@@ -15,7 +15,7 @@ from flask import g
 from sqlalchemy import exists
 
 from app.models.base import db
-from app.models.bug import Bug
+from app.models.bug import Bug, BUG_UNFINISHED_STATUSES
 from app.models.case import TestCase
 from app.models.test_case import TestCaseManagement
 from app.models.env_variable import Environment
@@ -47,7 +47,7 @@ def kind_value(args):
 def target_data(row, kind):
     if kind == "bugs":
         return {"id": row.id, "title": row.title, "status": row.status, "priority": row.priority,
-                "is_open": row.status != "closed", "url": f"/projects/{row.project_id}/bugs-new?bug_id={row.id}"}
+                "is_open": row.status in BUG_UNFINISHED_STATUSES, "url": f"/projects/{row.project_id}/bugs-new?bug_id={row.id}"}
     return {"id": row.id, "case_type": kind, "title": row.name if kind == "api" else row.title,
             "case_no": f"API-{row.id}" if kind == "api" else row.case_no,
             "url": f"/projects/{row.project_id}/test-cases?case_id={row.id}" if kind == "managed" else None}
@@ -213,7 +213,7 @@ def tracking(requirement, args):
     summary.update(linked_cases=len(cases), completed=completed,
         pass_rate=summary["passed"] / completed if completed else None,
         execution_coverage=completed / len(cases) if len(cases) else None,
-        open_bugs=sum(bug["status"] != "closed" for bug in bugs))
+        open_bugs=sum(bug["is_open"] for bug in bugs))
     return {"cases": cases, "bugs": bugs, "summary": summary, "permissions": permissions,
             "scope": {"environment_id": selected_environment, "execution_id": selected_execution},
             "environments": [{"id": row.id, "name": row.name} for row in Environment.query.filter_by(project_id=project_id).order_by(Environment.id)],

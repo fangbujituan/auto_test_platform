@@ -1,78 +1,63 @@
 import request from './request'
 
-// 获取项目的所有Bug
-export function getBugs(projectId, params) {
-  return request({
-    url: `/projects/${projectId}/bugs`,
-    method: 'get',
-    params
-  })
-}
+const resource = projectId => `/projects/${projectId}/bugs`
 
-// 获取单个Bug详情
-export function getBug(projectId, bugId) {
-  return request({
-    url: `/projects/${projectId}/bugs/${bugId}`,
-    method: 'get'
-  })
+export function getBugs(projectId, params = {}, config = {}) {
+  return request({ ...config, url: resource(projectId), method: 'get', params })
 }
-
-// 创建Bug
-export function createBug(projectId, data) {
-  return request({
-    url: `/projects/${projectId}/bugs`,
-    method: 'post',
-    data
-  })
+export function getBug(projectId, bugId, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}`, method: 'get' })
 }
-
-// 更新Bug
-export function updateBug(projectId, bugId, data) {
-  return request({
-    url: `/projects/${projectId}/bugs/${bugId}`,
-    method: 'put',
-    data
-  })
+export function createBug(projectId, data, config = {}) {
+  return request({ ...config, url: resource(projectId), method: 'post', data })
 }
-
-// 删除Bug
-export function deleteBug(projectId, bugId) {
-  return request({
-    url: `/projects/${projectId}/bugs/${bugId}`,
-    method: 'delete'
-  })
+export function updateBug(projectId, bugId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}`, method: 'put', data })
 }
-
-// 解决Bug
-export function resolveBug(projectId, bugId, data) {
-  return request({
-    url: `/projects/${projectId}/bugs/${bugId}/resolve`,
-    method: 'post',
-    data
-  })
+export function deleteBug(projectId, bugId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}`, method: 'delete', params })
 }
-
-// 重新打开Bug
-export function reopenBug(projectId, bugId) {
-  return request({
-    url: `/projects/${projectId}/bugs/${bugId}/reopen`,
-    method: 'post'
-  })
+export function resolveBug(projectId, bugId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/resolve`, method: 'post', data })
 }
-
-// 获取Bug统计信息
-export function getBugStatistics(projectId) {
-  return request({
-    url: `/projects/${projectId}/bugs/statistics`,
-    method: 'get'
-  })
+export function reopenBug(projectId, bugId, data = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/reopen`, method: 'post', data })
 }
-
-// 获取Bug目录树（包含Bug）
-export function getBugTree(projectId, params = {}) {
-  return request({
-    url: `/projects/${projectId}/bugs/tree`,
-    params,
-    method: 'get'
-  })
+export function getBugStatistics(projectId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/statistics`, method: 'get', params })
+}
+// Retained for older callers. The endpoint returns defects without API folders.
+export function getBugTree(projectId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/tree`, method: 'get', params })
+}
+export function getBugWorkbench(projectId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/workbench`, method: 'get', params })
+}
+export function getBugMetadata(projectId, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/metadata`, method: 'get' })
+}
+export function updateBugPersonal(projectId, bugId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/personal`, method: 'put', data })
+}
+export function getBugComments(projectId, bugId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/comments`, method: 'get', params })
+}
+export function createBugComment(projectId, bugId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/comments`, method: 'post', data })
+}
+export function getBugActivities(projectId, bugId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/${bugId}/activities`, method: 'get', params })
+}
+export function getBugViews(projectId, params = {}, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/views`, method: 'get', params })
+}
+export function createBugView(projectId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/views`, method: 'post', data })
+}
+export function updateBugView(projectId, viewId, data, config = {}) {
+  return request({ ...config, url: `${resource(projectId)}/views/${viewId}`, method: 'put', data })
+}
+export function deleteBugView(projectId, viewId, revision, config = {}) {
+  const params = typeof revision === 'object' ? revision : { revision }
+  return request({ ...config, url: `${resource(projectId)}/views/${viewId}`, method: 'delete', params })
 }

@@ -24,8 +24,8 @@
           <p class="metric-definition">管理用例统计人工执行记录，API 用例统计接口执行结果；未执行的用例不计为通过。</p>
         </el-tab-pane>
         <el-tab-pane label="关联缺陷" name="bugs">
-          <div class="linked-actions"><el-checkbox v-model="onlyOpenBugs">只看未关闭</el-checkbox><el-button v-if="tracking.permissions.bugs" link type="primary" @click="openBugList()">打开关联缺陷列表</el-button></div>
-          <el-table :data="visibleBugs" row-key="id" size="small"><el-table-column label="缺陷" min-width="200"><template #default="{row}"><el-button link type="primary" @click="openBugList(row.id)">{{ row.title }}</el-button></template></el-table-column><el-table-column prop="status" label="状态" width="120" /><el-table-column v-if="canEdit" label="" width="85"><template #default="{row}"><el-button link type="danger" :disabled="mutating" @click="unlink('bugs', row)">解除关联</el-button></template></el-table-column></el-table>
+          <div class="linked-actions"><el-checkbox v-model="onlyOpenBugs">只看待处理</el-checkbox><el-button v-if="tracking.permissions.bugs" link type="primary" @click="openBugList()">打开关联缺陷列表</el-button></div>
+          <el-table :data="visibleBugs" row-key="id" size="small"><el-table-column label="缺陷" min-width="200"><template #default="{row}"><el-button link type="primary" @click="openBugList(row.id)">{{ row.title }}</el-button></template></el-table-column><el-table-column label="状态" width="120"><template #default="{row}">{{ bugLabels[row.status] || row.status }}</template></el-table-column><el-table-column v-if="canEdit" label="" width="85"><template #default="{row}"><el-button link type="danger" :disabled="mutating" @click="unlink('bugs', row)">解除关联</el-button></template></el-table-column></el-table>
         </el-tab-pane>
       </el-tabs>
     </template>
@@ -54,6 +54,7 @@ import { getManagedExecution } from '../../api/managedCaseExecution'
 import ManagedCaseExecution from './ManagedCaseExecution.vue'
 import LinkedRequirements from './LinkedRequirements.vue'
 import { parseRequirementId } from '../../utils/requirementWorkbench'
+import { bugLabels } from '../../utils/dashboard'
 const confirmRequirement = useRequirementConfirm()
 
 const props=defineProps({requirementId:[Number,String],projectId:[Number,String],canEdit:Boolean,refreshKey:[String,Number]})
@@ -69,10 +70,10 @@ const executionSteps=computed(()=>executionResult.value?.result?.steps || (execu
 let apiCaseSequence=0
 let generation=0, loadSequence=0, candidateSequence=0, searchTimer
 const resultLabels={queued:'排队中',passed:'通过',failed:'失败',error:'执行异常',running:'排队 / 运行中',cancelled:'取消',skipped:'跳过',unexecuted:'未执行'}
-const countMetrics=[{key:'linked_cases',label:'关联用例',filter:''},{key:'completed',label:'已完成执行',filter:'completed'},{key:'passed',label:'通过',filter:'passed'},{key:'failed',label:'失败',filter:'failed'},{key:'error',label:'执行异常',filter:'error'},{key:'running',label:'排队 / 运行中',filter:'running'},{key:'cancelled',label:'取消',filter:'cancelled'},{key:'skipped',label:'跳过',filter:'skipped'},{key:'unexecuted',label:'未执行',filter:'unexecuted'},{key:'open_bugs',label:'未关闭缺陷',filter:'bugs'}]
+const countMetrics=[{key:'linked_cases',label:'关联用例',filter:''},{key:'completed',label:'已完成执行',filter:'completed'},{key:'passed',label:'通过',filter:'passed'},{key:'failed',label:'失败',filter:'failed'},{key:'error',label:'执行异常',filter:'error'},{key:'running',label:'排队 / 运行中',filter:'running'},{key:'cancelled',label:'取消',filter:'cancelled'},{key:'skipped',label:'跳过',filter:'skipped'},{key:'unexecuted',label:'未执行',filter:'unexecuted'},{key:'open_bugs',label:'待处理缺陷',filter:'bugs'}]
 const availableExecutions=computed(()=> (tracking.value?.executions || []).filter(item=> !environmentId.value || Number(item.environment_id)===Number(environmentId.value)))
 const visibleCases=computed(()=> (tracking.value?.cases || []).filter(item=>(caseType.value==='all'||item.case_type===caseType.value)&&(!resultFilter.value||(resultFilter.value==='completed'?['passed','failed','error'].includes(item.status):item.status===resultFilter.value))).map(item=>({...item,relation_key:`${item.case_type}:${item.id}`})))
-const visibleBugs=computed(()=> (tracking.value?.bugs || []).filter(item=>!onlyOpenBugs.value||item.status!=='closed'))
+const visibleBugs=computed(()=> (tracking.value?.bugs || []).filter(item=>!onlyOpenBugs.value||(item.is_open ?? ['open','in_progress','resolved','reopened','on_hold','deferred'].includes(item.status))))
 const formatDate=value=>String(value||'—').replace('T',' ').slice(0,16)
 const rate=value=>value==null?'—':`${(Number(value)*100).toFixed(1)}%`
 const resultType=value=>value==='passed'?'success':['failed','error'].includes(value)?'danger':value==='running'?'warning':'info'

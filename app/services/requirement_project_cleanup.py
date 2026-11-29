@@ -3,6 +3,7 @@ from sqlalchemy import or_, select
 
 from app.models.base import db
 from app.models.bug import Bug
+from app.models.bug_workbench import BugActivity, BugComment, BugCreateRequest, BugPersonalMark, BugView
 from app.models.case import TestCase
 from app.models.managed_case_execution import ManagedCaseExecution, ManagedCaseExecutionRound
 from app.models.operation_log import OperationLog
@@ -27,6 +28,15 @@ def delete_requirement_project_data(project_id):
         identifiers = [row.id for row in db.session.query(model.id).filter(model.project_id == project_id).with_for_update()]
         if identifiers:
             target_filters.append((RequirementRelation.kind == kind) & RequirementRelation.target_id.in_(identifiers))
+
+    # Bulk deletion of bugs in the caller bypasses their ORM delete cascades.
+    # Clear collaboration rows and project-scoped view/idempotency data first,
+    # within the same transaction as deletion of the project and its bugs.
+    bug_ids = select(Bug.id).where(Bug.project_id == project_id)
+    for model in (BugActivity, BugComment, BugPersonalMark):
+        model.query.filter(model.bug_id.in_(bug_ids)).delete(synchronize_session=False)
+    for model in (BugView, BugCreateRequest):
+        model.query.filter_by(project_id=project_id).delete(synchronize_session=False)
 
     round_ids = select(ManagedCaseExecutionRound.id).where(ManagedCaseExecutionRound.project_id == project_id)
     ManagedCaseExecution.query.filter(or_(ManagedCaseExecution.project_id == project_id,

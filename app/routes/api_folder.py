@@ -11,7 +11,6 @@ from sqlalchemy import and_, or_
 from app.models.base import db
 from app.models.api_folder import ApiFolder
 from app.models.api import Api
-from app.models.bug import Bug
 from app.utils.permission import login_required, check_project_permission, validate_project_reference
 from app.schemas.common import MessageResponseSchema
 
@@ -551,11 +550,8 @@ class FolderDetailView(MethodView):
                     folder_id=folder_id
                 ).update({"folder_id": None})
             else:
-                # 接口/Bug 共用 api_folders（老数据 type='api'）
+                # 缺陷已迁移为独立工作项；目录变更仅影响接口。
                 Api.query.filter_by(folder_id=folder_id).update(
-                    {"folder_id": None}
-                )
-                Bug.query.filter_by(folder_id=folder_id).update(
                     {"folder_id": None}
                 )
 

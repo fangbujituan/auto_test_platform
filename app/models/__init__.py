@@ -12,6 +12,7 @@ from app.models.module import Module
 from app.models.test_case import TestCaseManagement, TestCaseApiBinding
 from app.models.managed_case_execution import ManagedCaseExecution, ManagedCaseExecutionRound
 from app.models.bug import Bug
+from app.models.bug_workbench import BugActivity, BugComment, BugCreateRequest, BugPersonalMark, BugView
 from app.models.sprint import Sprint
 from app.models.requirement import Requirement, RequirementStatus
 from app.models.requirement_extension import RequirementSettings, RequirementExtension, RequirementPersonalMark, RequirementStatusEvent
@@ -32,7 +33,8 @@ __all__ = [
     "UserIdentity", "AuthSession", "AuthLoginAttempt", "AuthLoginThrottle", "AuthPolicy",
     "TestCase", "TestResult", "Project", "User", "Role", "Permission",
     "ProjectMember", "Api", "ApiFolder", "Module", "TestCaseManagement",
-    "TestCaseApiBinding", "Bug", "Sprint", "Requirement", "RequirementStatus",
+    "TestCaseApiBinding", "Bug", "BugActivity", "BugComment", "BugCreateRequest", "BugPersonalMark", "BugView",
+    "Sprint", "Requirement", "RequirementStatus",
     "Tag", "requirement_tags", "OperationLog", "AIProviderConfig",
     "AIPromptTemplate", "EnvironmentVariable", "Environment", "PrefixUrl",
     "GlobalVariable", "GlobalParam", "AutomationTask", "AutomationTaskCase",

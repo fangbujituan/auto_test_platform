@@ -102,7 +102,9 @@ def test_reverse_link_search_and_empty_states_are_explicit(client, linked_target
     ("bugs", "/api/projects/1/bugs/11", Bug, {"title":"Replacement bug","reporter_id":1}),
 ])
 def test_target_deletion_cleans_only_its_namespace_before_id_reuse(app, client, linked_targets, kind, path, model, attributes):
-    deleted = client.delete(path)
+    # Bug workbench deletion requires the revision the user actually viewed.
+    kwargs = {"query_string": {"revision": client.get(path).json["data"]["revision"]}} if kind == "bugs" else {}
+    deleted = client.delete(path, **kwargs)
     assert deleted.status_code == 200, deleted.json
     assert client.get(endpoint(kind), query_string={"project_id":1}).status_code == 404
     with app.app_context():

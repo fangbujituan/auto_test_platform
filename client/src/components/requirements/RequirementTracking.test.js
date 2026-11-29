@@ -45,8 +45,8 @@ describe('requirement tracking',()=>{
   mount();await flush();button('添加 API 关联').click();await flush();expect(api.getRequirementTrackingCandidates).toHaveBeenCalledWith(7,expect.objectContaining({kind:'cases',case_type:'api',project_id:3,page:1}),{silentError:true})
   button('选择候选').click();await flush();button('关联所选').click();await flush();expect(api.addRequirementRelations).toHaveBeenCalledWith(7,{kind:'cases',case_type:'api',ids:[9],project_id:3},{silentError:true})
  })
- it('keeps resolved bugs in the not-closed view and excludes closed bugs',async()=>{
-  mount({bugs:[{id:1,title:'已解决待关闭',status:'resolved'},{id:2,title:'关闭的缺陷',status:'closed'}]});await flush();button('未关闭缺陷').click();await flush();expect(host.textContent).toContain('已解决待关闭');expect(host.textContent).not.toContain('关闭的缺陷')
+ it('keeps actionable bugs and excludes inactive bugs using the server classification',async()=>{
+  mount({bugs:[{id:1,title:'已解决待关闭',status:'resolved',is_open:true},{id:2,title:'关闭的缺陷',status:'closed',is_open:false},{id:3,title:'无效的缺陷',status:'invalid',is_open:false},{id:4,title:'终止的缺陷',status:'terminated',is_open:false},{id:5,title:'延后处理缺陷',status:'deferred',is_open:true}]});await flush();button('待处理缺陷').click();await flush();expect(host.textContent).toContain('已解决待关闭');expect(host.textContent).toContain('延后处理缺陷');for(const title of ['关闭的缺陷','无效的缺陷','终止的缺陷'])expect(host.textContent).not.toContain(title)
  })
  it('loads the actual execution result endpoint instead of inventing a page link',async()=>{
   api.getRequirementExecutionResult.mockResolvedValue({data:{id:5,status:'failed',actual_status:500,created_at:'2026-11-28 10:00:00'}})
