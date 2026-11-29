@@ -28,6 +28,12 @@ from app.models.automation import (
     generate_task_no,
 )
 from app.models.evaluation import Evaluation
+from app.models.skill_evaluation import (
+    SkillAsset, SkillVersion, SkillSuite, SkillEvaluationPlan, SkillEvaluationRun,
+    SkillExecutionUnit, SkillReleaseQualification, SkillEvaluationAudit,
+)
+from app.models.skill_evaluation_coordinator import SkillEvaluationCoordinator
+from app.models.file_asset import FileAsset, FileReference
 
 __all__ = [
     "UserIdentity", "AuthSession", "AuthLoginAttempt", "AuthLoginThrottle", "AuthPolicy",
@@ -39,4 +45,7 @@ __all__ = [
     "AIPromptTemplate", "EnvironmentVariable", "Environment", "PrefixUrl",
     "GlobalVariable", "GlobalParam", "AutomationTask", "AutomationTaskCase",
     "TaskExecution", "TaskExecutionDetail", "generate_task_no", "Evaluation",
+    "SkillAsset", "SkillVersion", "SkillSuite", "SkillEvaluationPlan", "SkillEvaluationRun",
+    "SkillExecutionUnit", "SkillReleaseQualification", "SkillEvaluationAudit", "SkillEvaluationCoordinator",
+    "FileAsset", "FileReference",
 ]

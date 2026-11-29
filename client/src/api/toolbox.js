@@ -13,20 +13,9 @@ export function generateTestCases(data) {
   })
 }
 
-/**
- * Excel与数据库数据比对
- * @param {FormData} formData - 包含file, sql, mappings, sheet_name(可选)
- * @returns {Promise}
- */
-export function compareExcelDB(formData) {
-  return request({
-    url: '/toolbox/compare-excel-db',
-    method: 'post',
-    data: formData,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  })
+/** Excel 与数据库数据比对，文件由统一文件服务上传。 */
+export function compareExcelDB(data, signal) {
+  return request({ url: '/toolbox/compare-excel-db', method: 'post', data, signal, silentError: true, timeout: 120000 })
 }
 
 /**

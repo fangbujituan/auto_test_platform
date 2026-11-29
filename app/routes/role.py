@@ -119,13 +119,15 @@ class InitRolesView(MethodView):
             db.session.add(viewer_role)
 
             db.session.commit()
+            from app.migrations.skill_evaluation_migration import migrate_skill_evaluation_schema
+            migrate_skill_evaluation_schema(grant_built_in_roles=True)
 
             return jsonify({
                 "code": 0,
                 "message": "角色和权限初始化成功",
                 "data": {
                     "roles": ["admin", "owner", "member", "viewer"],
-                    "permissions_count": len(permissions)
+                    "permissions_count": Permission.query.count()
                 }
             })
 

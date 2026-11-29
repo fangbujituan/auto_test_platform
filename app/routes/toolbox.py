@@ -4,12 +4,11 @@
 """
 import os
 import json
-import tempfile
-from flask import request, jsonify, current_app
+from flask import request, jsonify, current_app, g
 from app.utils.permission import login_required
 from flask.views import MethodView
 from flask_smorest import Blueprint
-from werkzeug.utils import secure_filename
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 from app.tools.toolbox.test_case_generator import (
     TestCaseGenerator,
@@ -28,10 +27,6 @@ toolbox_blp = Blueprint(
 # 向后兼容
 toolbox_bp = toolbox_blp
 
-# Excel文件上传配置
-ALLOWED_EXTENSIONS = {'xlsx', 'xls'}
-
-
 def convert_field_type(type_str):
     """将字符串转换为 FieldType 枚举"""
     type_mapping = {
@@ -46,12 +41,6 @@ def convert_field_type(type_str):
         'date': FieldType.DATE,
     }
     return type_mapping.get(type_str, FieldType.STRING)
-
-
-def allowed_file(filename):
-    """检查文件扩展名是否允许"""
-    return '.' in filename and \
-           filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
 @toolbox_blp.route('/generate-test-cases')
@@ -167,72 +156,74 @@ class CompareExcelDbView(MethodView):
     @toolbox_blp.alt_response(500, schema=MessageResponseSchema, description="比对失败")
     @login_required
     def post(self):
-        """Excel与数据库数据比对。"""
+        """Accept shared file IDs; legacy multipart uploads use the same service."""
+        from app.services import file_service
+        from app.models.base import db
         try:
-            if 'file' not in request.files:
-                return jsonify({'error': '请上传Excel文件'}), 400
-
-            file = request.files['file']
-            if file.filename == '':
-                return jsonify({'error': '未选择文件'}), 400
-
-            if not allowed_file(file.filename):
-                return jsonify({
-                    'error': '仅支持 .xlsx 或 .xls 格式的Excel文件'
-                }), 400
-
-            sql = request.form.get('sql')
-            if not sql:
-                return jsonify({'error': 'SQL语句不能为空'}), 400
-
-            mappings_str = request.form.get('mappings')
-            if not mappings_str:
-                return jsonify({'error': '映射关系不能为空'}), 400
-
-            try:
-                mappings = json.loads(mappings_str)
-            except json.JSONDecodeError:
-                return jsonify({
-                    'error': '映射关系必须是有效的JSON格式'
-                }), 400
-
-            sheet_name = request.form.get('sheet_name')
-
-            filename = secure_filename(file.filename)
-            temp_dir = tempfile.mkdtemp()
-            file_path = os.path.join(temp_dir, filename)
-            file.save(file_path)
-
-            try:
-                db_uri = current_app.config['SQLALCHEMY_DATABASE_URI']
-
-                comparator = ExcelDBComparator(db_uri)
-                report = comparator.run_compare(
-                    excel_path=file_path,
-                    sql=sql,
-                    mapping_config=mappings,
-                    sheet_name=sheet_name if sheet_name else None
-                )
-
-                return jsonify({
-                    'success': True,
-                    'report': report.to_dict()
-                }), 200
-
-            finally:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-                if os.path.exists(temp_dir):
-                    os.rmdir(temp_dir)
-
-        except ValueError as e:
-            return jsonify({
-                'error': f'参数错误: {str(e)}'
-            }), 400
-        except Exception as e:
-            return jsonify({
-                'error': f'比对失败: {str(e)}'
-            }), 500
+            request.max_content_length = int(current_app.config.get('FILE_MAX_UPLOAD_BYTES', 50 * 1024 * 1024)) + 1024 * 1024
+            if request.is_json:
+                data = request.get_json(silent=True)
+                if not isinstance(data, dict) or set(data) - {'fileId', 'sql', 'mappings', 'sheet_name'}:
+                    raise ValueError('比对仅接受 fileId、sql、mappings 和 sheet_name')
+                file_id = data.get('fileId')
+                if not isinstance(file_id, str) or not file_id:
+                    raise ValueError('请先上传 Excel 并提供 fileId')
+                mappings = data.get('mappings')
+            else:
+                if set(request.files) != {'file'} or len(request.files.getlist('file')) != 1 or set(request.form) - {'sql', 'mappings', 'sheet_name'}:
+                    raise ValueError('请上传单个 Excel 文件，并提供 sql 和 mappings')
+                data = request.form
+                try:
+                    mappings = json.loads(data.get('mappings', ''))
+                except (json.JSONDecodeError, TypeError) as exc:
+                    raise ValueError('映射关系必须是有效的 JSON 数组') from exc
+                file_id = None
+            sql = data.get('sql')
+            if not isinstance(sql, str) or not sql.strip():
+                raise ValueError('SQL 语句不能为空')
+            if len(sql) > 50000:
+                raise ValueError('SQL 语句过长')
+            sheet_name = data.get('sheet_name')
+            if sheet_name is not None and (not isinstance(sheet_name, str) or len(sheet_name) > 255):
+                raise ValueError('工作表名称无效')
+            if not isinstance(mappings, list) or not 1 <= len(mappings) <= 200:
+                raise ValueError('请提供 1 至 200 项字段映射')
+            for mapping in mappings:
+                if not isinstance(mapping, dict) or set(mapping) - {'excel_column', 'db_column', 'is_key', 'compare'}:
+                    raise ValueError('字段映射格式无效')
+                if any(not isinstance(mapping.get(key), str) or not 1 <= len(mapping[key]) <= 255 for key in ('excel_column', 'db_column')):
+                    raise ValueError('Excel 列名和数据库列名不能为空')
+                if any(key in mapping and not isinstance(mapping[key], bool) for key in ('is_key', 'compare')):
+                    raise ValueError('映射中的 is_key 和 compare 必须为布尔值')
+            if file_id is None:
+                file_id = file_service.upload_file(g.current_user, request.files['file'], purpose='excel_compare').id
+            stored = file_service.get_file(g.current_user, file_id, purpose='excel_compare', project_id=None)
+            with file_service.verified_file_path(stored) as file_path:
+                comparator = ExcelDBComparator(current_app.config['SQLALCHEMY_DATABASE_URI'])
+                try:
+                    report = comparator.run_compare(excel_path=str(file_path), sql=sql,
+                        mapping_config=mappings, sheet_name=sheet_name or None).to_dict()
+                finally:
+                    comparator.engine.dispose()
+            # Preserve the previous response keys for old integrations.
+            return jsonify({'code': 0, 'data': {'report': report, 'fileId': stored.id},
+                            'success': True, 'report': report}), 200
+        except file_service.FileServiceError as exc:
+            db.session.rollback()
+            return jsonify({'code': exc.status_code, 'message': str(exc), 'error': str(exc),
+                            'reasonCode': exc.reason_code}), exc.status_code
+        except ValueError as exc:
+            return jsonify({'code': 400, 'message': str(exc), 'error': str(exc)}), 400
+        except ImportError:
+            return jsonify({'code': 503, 'reasonCode': 'EXCEL_READER_UNAVAILABLE',
+                            'message': 'Excel 读取组件未就绪，请安装 requirements.txt 中的 openpyxl 和 xlrd'}), 503
+        except HTTPException:
+            raise
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception('Excel comparison failed')
+            return jsonify({'code': 500, 'message': '比对失败，请检查文件、映射与查询配置',
+                            'error': '比对失败，请检查文件、映射与查询配置'}), 500
 
 
 @toolbox_blp.route('/crack-hash')

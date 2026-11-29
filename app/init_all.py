@@ -193,6 +193,8 @@ def init_users(app):
             db.session.add(viewer_role)
 
             db.session.commit()
+            from app.migrations.skill_evaluation_migration import migrate_skill_evaluation_schema
+            migrate_skill_evaluation_schema(grant_built_in_roles=True)
             print("  ✓ 创建 {} 个权限, 4 个角色".format(len(permissions)))
 
 

@@ -8,6 +8,8 @@ Skill、Agent、CLI 测评的来源配置、执行引擎、数据库迁移与验
 
 动态质量看板的数据来源、指标口径、分层架构与验证方式见 [看板说明](doc/dashboard.md)。
 
+统一上传、个人与项目文件中心、Skill/Excel 文件 ID 接入、私有存储和保留期清理见 [文件服务说明](doc/file-service.md)。页面入口为顶部导航“文件中心”。
+
 需求工作台的接口、数据库升级及验证方式见 [需求管理运维说明](doc/requirement-management-operations.md)。已有数据库升级前需执行显式迁移。
 
 默认用户名密码登录、Cookie 会话、认证数据库升级及租户 SSO 接口准备见 [登录与认证部署说明](doc/authentication.md)。已有部署升级前先执行认证迁移，并显式指定平台管理员。

@@ -52,9 +52,11 @@ services:
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - MYSQL_DATABASE=${MYSQL_DATABASE}
       - AI_ENCRYPTION_KEY=${AI_ENCRYPTION_KEY}
+      - FILE_STORAGE_DIR=/app/file-storage
       - TZ=Asia/Shanghai
     volumes:
       - /opt/vplatform/auto_test_platform/logs:/app/logs
+      - /opt/vplatform/auto_test_platform/file-storage:/app/file-storage
     depends_on:
       mysql-db:
         condition: service_healthy

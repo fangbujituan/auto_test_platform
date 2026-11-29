@@ -466,12 +466,12 @@
           <section class="dashboard-panel evaluation-panel">
             <div class="evaluation-heading">
               <div>
-                <h2><span class="panel-marker violet" />我的 AI 测评</h2>
-                <p>当前用户 · 遵循时间范围 · 独立于项目筛选</p>
+                <h2><span class="panel-marker violet" />AI 测评</h2>
+                <p>Agent / CLI：当前用户、当前时间范围；Skill：按项目进入工作台</p>
               </div>
               <span class="panel-badge"
-                >近 {{ days }} 天
-                {{ number(snapshot.evaluations.total) }} 项</span
+                >Agent / CLI · 近 {{ days }} 天
+                {{ number(legacyEvaluations.total) }} 项</span
               >
             </div>
             <div class="evaluation-cards">
@@ -479,36 +479,37 @@
                 v-for="item in evaluationCards"
                 :key="item.type"
                 class="evaluation-card"
-                @click="router.push({ name: item.route })"
+                @click="openEvaluation(item)"
               >
                 <div class="evaluation-icon" :class="item.type">
                   <el-icon><component :is="item.icon" /></el-icon>
                 </div>
                 <div>
                   <span>{{ item.label }}</span
-                  ><strong
+                  ><strong v-if="item.isWorkspace">项目工作台</strong><strong v-else
                     >{{ number(item.total) }} <small>项测评</small></strong
                   >
                 </div>
                 <div class="evaluation-meta">
-                  <span>{{ number(item.completed) }} 已完成</span
+                  <span v-if="item.isWorkspace">{{ projectId ? '打开所选项目' : '选择项目查看' }}</span><span v-else>{{ number(item.completed) }} 已完成</span
                   ><el-icon><ArrowRight /></el-icon>
                 </div>
               </button>
             </div>
           </section>
           <div class="evaluation-summary">
+            <span>个人 Agent / CLI（不含 Skill）</span>
             <span
-              >已完成 <b>{{ number(snapshot.evaluations.completed) }}</b></span
+              >已完成 <b>{{ number(legacyEvaluations.completed) }}</b></span
             ><span
-              >执行中 <b>{{ number(snapshot.evaluations.running) }}</b></span
+              >执行中 <b>{{ number(legacyEvaluations.running) }}</b></span
             ><span
-              >待执行 <b>{{ number(snapshot.evaluations.pending) }}</b></span
+              >待执行 <b>{{ number(legacyEvaluations.pending) }}</b></span
             ><span
-              >失败 <b>{{ number(snapshot.evaluations.failed) }}</b></span
+              >失败 <b>{{ number(legacyEvaluations.failed) }}</b></span
             ><span
-              >断言通过率 <b>{{ percent(snapshot.evaluations.pass_rate) }}</b> ·
-              {{ number(snapshot.evaluations.check_count) }} 个断言</span
+              >断言通过率 <b>{{ percent(legacyEvaluations.pass_rate) }}</b> ·
+              {{ number(legacyEvaluations.check_count) }} 个断言</span
             >
           </div>
           <footer class="dashboard-source">
@@ -601,6 +602,8 @@ import {
   bugLabels,
   comparisonText,
   dashboardCsv,
+  dashboardEvaluationCards,
+  legacyEvaluationSummary,
   duration,
   number,
   percent,
@@ -608,6 +611,7 @@ import {
 } from '../utils/dashboard'
 import { distributionOption, trendOption } from '../utils/dashboardCharts'
 import '../assets/dashboard.css'
+import { skillWorkbenchLocation } from '../utils/skillEvaluation'
 
 const router = useRouter()
 const {
@@ -694,23 +698,11 @@ const assets = [
   { key: 'api_test_case_count', label: '接口执行用例', icon: VideoPlay },
   { key: 'requirement_count', label: '需求', icon: Document },
 ]
-const evaluationCards = computed(() =>
-  [
-    { type: 'agent', label: 'Agent 测评', route: 'AgentEvaluation', icon: Cpu },
-    {
-      type: 'skill',
-      label: 'Skill 测评',
-      route: 'SkillEvaluation',
-      icon: MagicStick,
-    },
-    { type: 'cli', label: 'CLI 测评', route: 'CliEvaluation', icon: Monitor },
-  ].map((item) => ({
-    ...item,
-    ...(snapshot.value?.evaluations.by_type?.find(
-      (e) => e.type === item.type,
-    ) || { total: 0, completed: 0 }),
-  })),
-)
+const legacyEvaluations = computed(() => legacyEvaluationSummary(snapshot.value?.evaluations))
+const evaluationCards = computed(() => dashboardEvaluationCards(snapshot.value?.evaluations).map(item => ({ ...item, icon: { agent: Cpu, skill: MagicStick, cli: Monitor }[item.type] })))
+function openEvaluation(item) {
+  router.push(item.isWorkspace ? skillWorkbenchLocation(projectId.value) : { name: item.route })
+}
 const sourceLabel = (source) =>
   source === 'automation' ? '自动化任务' : '接口用例'
 function openProject(project, name = 'ProjectDetail') {

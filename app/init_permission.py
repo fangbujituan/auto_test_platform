@@ -92,6 +92,8 @@ def init_permissions():
         db.session.add(viewer_role)
         
         db.session.commit()
+        from app.migrations.skill_evaluation_migration import migrate_skill_evaluation_schema
+        migrate_skill_evaluation_schema(grant_built_in_roles=True)
         print("创建了 4 个角色: admin, owner, member, viewer")
         print("权限系统初始化完成！")
 

@@ -226,6 +226,7 @@
                       :auto-upload="false"
                       :limit="1"
                       accept=".xlsx,.xls"
+                      :disabled="comparatorLoading || !comparatorPolicy?.permissions?.upload"
                       :on-change="handleFileChange"
                       :on-remove="handleFileRemove"
                     >
@@ -234,12 +235,15 @@
                       </template>
                       <template #tip>
                         <div class="el-upload__tip">
-                          仅支持 .xlsx 或 .xls 格式
+                          仅支持 .xlsx 或 .xls 格式<span v-if="excelPolicy">，最大 {{ formatFileSize(excelPolicy.maxBytes) }}</span>。文件保存在个人空间。
                         </div>
                       </template>
                     </el-upload>
                   </el-form-item>
 
+                  <el-progress v-if="comparatorLoading" :percentage="comparatorProgress" />
+                  <el-alert v-if="comparatorError" :title="comparatorError" type="error" :closable="false" style="margin-bottom: 16px" />
+                  <p v-if="comparatorUploadedFile" class="el-upload__tip">文件已上传，比对失败后可直接重试。</p>
                   <el-form-item label="工作表名称">
                     <el-input
                       v-model="comparatorForm.sheetName"
@@ -314,9 +318,11 @@
                       type="primary"
                       @click="submitCompare"
                       :loading="comparatorLoading"
+                      :disabled="!comparatorPolicy?.permissions?.upload"
                     >
                       开始比对
                     </el-button>
+                    <el-button v-if="comparatorLoading" @click="cancelComparison">取消操作</el-button>
                     <el-button @click="resetComparator">重置</el-button>
                     <el-button @click="loadComparatorTemplate">加载示例</el-button>
                   </el-form-item>
@@ -487,12 +493,15 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import AppHeader from '../components/AppHeader.vue'
 import StrToStrTool from '../components/StrToStrTool.vue'
 import { generateTestCases, compareExcelDB, crackHash } from '../api/toolbox'
+import { getFilePolicy } from '../api/files'
+import { useFileUpload } from '../composables/useFileUpload'
+import { fileError, formatFileSize, isFileCanceled } from '../utils/files'
 
 // ========== 文本对比工具相关（子页面模式） ==========
 const strtostrSubPage = ref(false)
@@ -684,6 +693,15 @@ const comparatorActiveTab = ref('config')
 const comparatorLoading = ref(false)
 const comparatorFormRef = ref(null)
 const uploadRef = ref(null)
+const comparatorPolicy = ref(null)
+const comparatorError = ref('')
+const excelPolicy = computed(() => comparatorPolicy.value?.purposes?.excel_compare)
+const comparatorTransfer = useFileUpload('excel_compare', () => undefined, () => ({ ...excelPolicy.value, extensions: ['xlsx', 'xls'] }))
+const { progress: comparatorProgress, uploadedFile: comparatorUploadedFile } = comparatorTransfer
+let comparatorRevision = 0; let comparatorController; let comparatorPolicyController; let toolboxDisposed = false
+function cancelComparison() { comparatorRevision++; comparatorController?.abort(); comparatorLoading.value = false }
+watch(comparatorDialogVisible, visible => { if (!visible) { cancelComparison(); comparatorPolicyController?.abort() } }, { flush: 'sync' })
+onBeforeUnmount(() => { toolboxDisposed = true; cancelComparison(); comparatorPolicyController?.abort(); comparatorTransfer.select(null) })
 
 const comparatorForm = ref({
   file: null,
@@ -703,15 +721,26 @@ const comparatorRules = {
   ]
 }
 
-const openExcelDBComparator = () => {
+const openExcelDBComparator = async () => {
   comparatorDialogVisible.value = true
+  comparatorPolicy.value = null; comparatorError.value = ''
+  comparatorPolicyController?.abort(); const controller = new AbortController(); comparatorPolicyController = controller
+  try {
+    const response = await getFilePolicy(undefined, controller.signal)
+    if (toolboxDisposed || controller.signal.aborted) return
+    comparatorPolicy.value = response.data
+    if (!response.data?.permissions?.upload) comparatorError.value = '没有个人文件上传权限，请联系管理员。'
+  } catch (reason) { if (!toolboxDisposed && !controller.signal.aborted && !isFileCanceled(reason)) comparatorError.value = fileError(reason, '加载上传策略失败') }
 }
 
 const handleFileChange = (file) => {
+  cancelComparison(); comparatorError.value = ''; compareResult.value = null
   comparatorForm.value.file = file.raw
+  comparatorTransfer.select(file.raw)
 }
 
 const handleFileRemove = () => {
+  cancelComparison(); comparatorTransfer.select(null); comparatorError.value = ''; compareResult.value = null
   comparatorForm.value.file = null
 }
 
@@ -733,6 +762,7 @@ const removeMapping = (index) => {
 }
 
 const submitCompare = async () => {
+  if (comparatorLoading.value || !comparatorPolicy.value?.permissions?.upload || !excelPolicy.value) return
   if (!comparatorForm.value.file) {
     ElMessage.error('请选择Excel文件')
     return
@@ -758,42 +788,29 @@ const submitCompare = async () => {
     return
   }
 
+  const revision = ++comparatorRevision
+  comparatorController = new AbortController(); const signal = comparatorController.signal
+  const current = () => !toolboxDisposed && revision === comparatorRevision && !signal.aborted
+  const payload = { sql: comparatorForm.value.sql, mappings: validMappings.map(mapping => ({ ...mapping })), sheet_name: comparatorForm.value.sheetName }
   try {
-    comparatorLoading.value = true
-
-    const formDataObj = new FormData()
-    formDataObj.append('file', comparatorForm.value.file)
-    formDataObj.append('sql', comparatorForm.value.sql)
-    formDataObj.append('mappings', JSON.stringify(validMappings))
-    if (comparatorForm.value.sheetName) {
-      formDataObj.append('sheet_name', comparatorForm.value.sheetName)
-    }
-
-    const response = await compareExcelDB(formDataObj)
-
-    compareResult.value = {
-      success: true,
-      report: response.data.report
-    }
-
+    comparatorLoading.value = true; comparatorError.value = ''; compareResult.value = null
+    const file = await comparatorTransfer.ensureUploaded(signal)
+    if (!current()) return
+    const response = await compareExcelDB({ ...payload, fileId: file.id }, signal)
+    if (!current()) return
+    if (!response.data?.report) throw new Error('比对响应缺少报告，请重试')
+    compareResult.value = { success: true, report: response.data.report }
     comparatorActiveTab.value = 'result'
     ElMessage.success('比对完成！')
   } catch (error) {
-    if (error.response?.data?.error) {
-      compareResult.value = {
-        success: false,
-        error: error.response.data.error
-      }
-      comparatorActiveTab.value = 'result'
-    } else {
-      ElMessage.error(error.message || '比对失败')
-    }
+    if (current() && !isFileCanceled(error)) comparatorError.value = fileError(error, '比对失败')
   } finally {
-    comparatorLoading.value = false
+    if (current()) comparatorLoading.value = false
   }
 }
 
 const resetComparator = () => {
+  cancelComparison(); comparatorTransfer.select(null); comparatorError.value = ''; comparatorActiveTab.value = 'config'
   comparatorForm.value = {
     file: null,
     sheetName: '',

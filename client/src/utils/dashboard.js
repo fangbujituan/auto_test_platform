@@ -44,8 +44,33 @@ export function comparisonText(item, kind = 'count') {
   }
 }
 
+/** The legacy personal evaluator is an Agent/CLI source, never a Skill release source. */
+export function legacyEvaluationSummary(evaluations) {
+  const byType = evaluations ? ['agent', 'cli'].map(type => {
+    const source = evaluations.by_type?.find(item => item.type === type)
+    return { type, ...Object.fromEntries(['total', 'completed', 'running', 'pending', 'failed'].map(key => [key, source?.[key] ?? 0])) }
+  }) : []
+  return {
+    by_type: byType,
+    ...Object.fromEntries(['total', 'completed', 'running', 'pending', 'failed'].map(key => [key, evaluations ? byType.reduce((sum, item) => sum + item[key], 0) : null])),
+    // Older responses may contain Skill checks in the aggregate. Never subtract guessed denominators.
+    pass_rate: evaluations?.scope === 'current_user_agent_cli' ? evaluations.pass_rate : null,
+    check_count: evaluations?.scope === 'current_user_agent_cli' ? evaluations.check_count : null,
+  }
+}
+
+export function dashboardEvaluationCards(evaluations) {
+  const summary = legacyEvaluationSummary(evaluations)
+  return [
+    { type: 'agent', label: 'Agent 测评', route: 'AgentEvaluation', ...summary.by_type.find(item => item.type === 'agent') },
+    { type: 'skill', label: 'Skill 测评', route: 'SkillEvaluation', isWorkspace: true },
+    { type: 'cli', label: 'CLI 测评', route: 'CliEvaluation', ...summary.by_type.find(item => item.type === 'cli') },
+  ]
+}
+
 /** CSV 文本始终按文本导出，避免项目名等字段被表格软件当作公式。 */
 export function dashboardCsv(data) {
+  const evaluations = legacyEvaluationSummary(data.evaluations)
   const cell = (value) => {
     let text = value == null ? '' : String(value)
     if (/^[\s]*[=+\-@]/.test(text)) text = `'${text}`
@@ -151,14 +176,14 @@ export function dashboardCsv(data) {
     ],
     [],
     [
-      '个人测评（独立于项目筛选）',
+      '个人 Agent/CLI 测评（独立于项目筛选，不含 Skill）',
       '测评数',
       '已完成',
       '执行中',
       '待执行',
       '失败',
     ],
-    ...(data.evaluations?.by_type || []).map((item) => [
+    ...evaluations.by_type.map((item) => [
       item.type,
       item.total,
       item.completed,
@@ -167,11 +192,12 @@ export function dashboardCsv(data) {
       item.failed,
     ]),
     [
-      '测评断言通过率(%)',
-      data.evaluations?.pass_rate,
+      'Agent/CLI 测评断言通过率(%)',
+      evaluations.pass_rate,
       '断言数',
-      data.evaluations?.check_count,
+      evaluations.check_count,
     ],
+    ['Skill 测评', '请在项目 Skill 测评工作台查看；旧个人 Skill 记录不计入本报表'],
   ]
   return '\uFEFF' + rows.map((row) => row.map(cell).join(',')).join('\r\n')
 }

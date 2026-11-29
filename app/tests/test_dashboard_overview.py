@@ -120,6 +120,8 @@ def seed(app):
                        status="completed", summary={"total": 100, "passed": 100}, created_at=NOW),
             Evaluation(name="Removed", evaluation_type="skill", object_value="skill", suite_id="removed", created_by_id=1,
                        status="completed", summary={"total": 100, "passed": 100}, is_deleted=True, created_at=NOW),
+            Evaluation(name="Legacy skill", evaluation_type="skill", object_value="legacy", suite_id="legacy", created_by_id=1,
+                       status="completed", summary={"total": 1000, "passed": 1000}, is_demo=False, created_at=NOW),
         ])
         db.session.commit()
 
@@ -149,13 +151,12 @@ def test_aggregates_independent_step_sources_and_current_inventory(app, client):
     assert data["case_distribution"] == [{"status": "草稿", "count": 0}, {"status": "已评审", "count": 1}, {"status": "已废弃", "count": 0}]
 
 
-def test_evaluations_are_owner_scoped_and_exclude_demo_deleted(app, client):
+def test_evaluations_are_owner_scoped_and_exclude_demo_deleted_and_legacy_skill(app, client):
     seed(app)
     evaluations = overview(client)["evaluations"]
-    assert evaluations["scope"] == "current_user" and evaluations["total"] == 1
+    assert evaluations["scope"] == "current_user_agent_cli" and evaluations["total"] == 1
     assert evaluations["check_count"] == 4 and evaluations["pass_rate"] == 75
     assert evaluations["by_type"] == [
-        {"type": "skill", "count": 0, "total": 0, "completed": 0, "running": 0, "pending": 0, "failed": 0},
         {"type": "agent", "count": 0, "total": 0, "completed": 0, "running": 0, "pending": 0, "failed": 0},
         {"type": "cli", "count": 1, "total": 1, "completed": 1, "running": 0, "pending": 0, "failed": 0},
     ]
@@ -190,11 +191,13 @@ def test_evaluation_type_metrics_include_status_counts_in_same_window(app, clien
     with app.app_context():
         records = []
         for index, status in enumerate(("completed", "running", "pending", "queued", "failed", "cancelled")):
-            records.append(Evaluation(name=status, evaluation_type="skill", object_value="skill", suite_id=f"s{index}",
+            records.append(Evaluation(name=status, evaluation_type="cli", object_value="cli", suite_id=f"s{index}",
                                       created_by_id=1, status=status, created_at=NOW - timedelta(hours=8)))
         records.extend([
-            Evaluation(name="Older", evaluation_type="skill", object_value="skill", suite_id="old", created_by_id=1,
+            Evaluation(name="Older", evaluation_type="cli", object_value="cli", suite_id="old", created_by_id=1,
                        status="completed", created_at=NOW - timedelta(days=10)),
+            Evaluation(name="Legacy skill", evaluation_type="skill", object_value="skill", suite_id="legacy", created_by_id=1,
+                       status="running", created_at=NOW - timedelta(hours=8)),
             Evaluation(name="Agent", evaluation_type="agent", object_value="agent", suite_id="agent", created_by_id=1,
                        status="completed", created_at=NOW - timedelta(hours=8)),
         ])
@@ -202,10 +205,10 @@ def test_evaluation_type_metrics_include_status_counts_in_same_window(app, clien
         db.session.commit()
     data = overview(client)["evaluations"]
     types = {item["type"]: item for item in data["by_type"]}
-    assert types["skill"] == {"type": "skill", "count": 6, "total": 6, "completed": 1,
+    assert types["cli"] == {"type": "cli", "count": 6, "total": 6, "completed": 1,
                               "running": 1, "pending": 2, "failed": 1}
     assert types["agent"]["count"] == types["agent"]["completed"] == 1
-    assert types["cli"]["total"] == 0
+    assert "skill" not in types
     assert sum(item["total"] for item in types.values()) == data["total"] == 7
 
 

@@ -176,15 +176,16 @@ def _recent_executions(project_ids, start, end, project_names):
 
 
 def _evaluation_metrics(user_id, start, end, tz):
-    """Evaluation timestamps are UTC; project timestamps are local wall time."""
+    """Legacy Agent/CLI only; Skill results live in the project control plane."""
     utc_start = start.replace(tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
     utc_end = end.replace(tzinfo=tz).astimezone(timezone.utc).replace(tzinfo=None)
     query = Evaluation.query.filter(
         Evaluation.created_by_id == user_id, Evaluation.is_deleted.is_(False), Evaluation.is_demo.is_(False),
+        Evaluation.evaluation_type.in_(("agent", "cli")),
         Evaluation.created_at >= utc_start, Evaluation.created_at < utc_end,
     )
     counts = _group_counts(query, Evaluation.status)
-    by_type = {kind: {} for kind in ("skill", "agent", "cli")}
+    by_type = {kind: {} for kind in ("agent", "cli")}
     for kind, status, count in query.with_entities(Evaluation.evaluation_type, Evaluation.status, func.count()).group_by(
         Evaluation.evaluation_type, Evaluation.status,
     ).all():
@@ -197,7 +198,7 @@ def _evaluation_metrics(user_id, start, end, tz):
     ).one()
     total, passed = int(total or 0), int(passed or 0)
     return {
-        "scope": "current_user", "total": sum(counts.values()), "completed": counts.get("completed", 0),
+        "scope": "current_user_agent_cli", "total": sum(counts.values()), "completed": counts.get("completed", 0),
         "running": counts.get("running", 0), "pending": counts.get("pending", 0) + counts.get("queued", 0),
         "failed": counts.get("failed", 0), "cancelled": counts.get("cancelled", 0),
         "check_count": total, "passed_checks": passed, "failed_checks": int(failed or 0),
@@ -329,5 +330,5 @@ def get_dashboard_overview(*, user_id, days=30, project_id=None, now=None):
                         "executions": ["test_results", "task_execution_details"],
                         "execution_unit": "step", "inventory": "current_enabled_assets",
                         "coverage": "enabled_api_with_enabled_case_or_automation_binding",
-                        "evaluations": "current_user_excluding_demo_and_deleted"},
+                        "evaluations": "current_user_agent_cli_excluding_demo_and_deleted"},
     }

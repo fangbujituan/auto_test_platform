@@ -1,0 +1,30 @@
+[
+  {
+    "id": "codex-docker-v1",
+    "name": "Codex 受控容器 · 待管理员准备与认证",
+    "enabled": false,
+    "engine": "codex-jsonl-v1",
+    "image": "",
+    "agentVersion": "0.163.0",
+    "model": {
+      "name": "",
+      "baseUrl": "http://model-gateway:8080/v1",
+      "wireApi": "responses"
+    },
+    "credentialEnv": {"ATP_MODEL_API_KEY": "SKILL_EVALUATION_MODEL_API_KEY"},
+    "network": {
+      "mode": "isolated_gateway",
+      "gatewayContainer": "atp-skill-model-gateway",
+      "gatewayAlias": "model-gateway"
+    },
+    "limits": {
+      "memoryMb": 1024,
+      "cpus": 1,
+      "pids": 128,
+      "timeoutSeconds": 600,
+      "maxArtifactBytes": 67108864,
+      "maxArtifacts": 1000
+    },
+    "certificationFile": null
+  }
+]

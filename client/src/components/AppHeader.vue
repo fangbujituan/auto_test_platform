@@ -53,7 +53,7 @@
           text
           :type="route.meta.evaluationType === 'skill' ? 'primary' : 'default'"
           :aria-current="route.meta.evaluationType === 'skill' ? 'page' : undefined"
-          @click="router.push({ name: 'SkillEvaluation' })"
+          @click="router.push(skillWorkbenchLocation(route.params.projectId || route.query.project_id))"
         >
           <el-icon><MagicStick /></el-icon>
           skill测评
@@ -67,6 +67,11 @@
         >
           <el-icon><Monitor /></el-icon>
           cli测评
+        </el-button>
+
+        <el-button text :type="route.name === 'Files' ? 'primary' : 'default'" :aria-current="route.name === 'Files' ? 'page' : undefined" @click="goToFiles">
+          <el-icon><Document /></el-icon>
+          文件中心
         </el-button>
 
         <el-button text @click="goToToolbox">
@@ -112,11 +117,13 @@ import {
   Cpu,
   MagicStick,
   Monitor,
+  Document,
   Tools
 } from '@element-plus/icons-vue'
 import { logout } from '../api/auth'
 import { authState } from '../stores/auth'
 import { getProjects } from '../api/project'
+import { skillWorkbenchLocation } from '../utils/skillEvaluation'
 
 const router = useRouter()
 const route = useRoute()
@@ -171,6 +178,11 @@ watch(() => props.showProjectSwitcher, (visible) => {
 // 跳转到仪表盘
 const goToDashboard = () => {
   router.push('/dashboard')
+}
+
+const goToFiles = () => {
+  const projectId = route.params.projectId || route.query.project_id
+  router.push({ name: 'Files', query: projectId ? { project_id: projectId } : {} })
 }
 
 // 跳转到工具箱

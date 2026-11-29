@@ -168,6 +168,8 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
     from app.routes.agent_workflow import agent_workflow_blp
     from app.routes.quality_dashboard import quality_dashboard_blp
     from app.routes.evaluation import evaluation_blp
+    from app.routes.skill_evaluation import skill_evaluation_blp
+    from app.routes.files import files_blp
     from app.routes.api_engine import api_engine_blp
     from app.routes.api_engine import host_error
     from app.services.api_engine_host import HostError
@@ -211,6 +213,8 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
     api.register_blueprint(agent_workflow_blp)
     api.register_blueprint(quality_dashboard_blp)
     api.register_blueprint(evaluation_blp)
+    api.register_blueprint(skill_evaluation_blp)
+    api.register_blueprint(files_blp)
     api.register_blueprint(api_engine_blp)
 
     # 创建数据表
@@ -234,5 +238,8 @@ def create_app(config_name=None, *, start_background_services=True, config_overr
 
         from app.services.evaluation_worker import init_evaluation_worker
         init_evaluation_worker(app)
+
+        from app.services.skill_evaluation_worker import init_skill_evaluation_worker
+        init_skill_evaluation_worker(app)
 
     return app

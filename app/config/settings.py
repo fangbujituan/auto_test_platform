@@ -34,6 +34,12 @@ class Config:
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Shared private file storage; never expose this directory as static files.
+    FILE_STORAGE_DIR = os.getenv("FILE_STORAGE_DIR") or str(Path(__file__).resolve().parents[2] / "file-storage")
+    FILE_MAX_UPLOAD_BYTES = int(os.getenv("FILE_MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
+    FILE_TEMP_TTL_HOURS = int(os.getenv("FILE_TEMP_TTL_HOURS", "24"))
+    FILE_TRASH_RETENTION_DAYS = int(os.getenv("FILE_TRASH_RETENTION_DAYS", "7"))
+
     # Opt in only after readers and the additive API engine migration are ready.
     API_ENGINE_V2_ENABLED = os.getenv("API_ENGINE_V2_ENABLED", "false").lower() in {"1", "true", "yes"}
     API_ENGINE_STORAGE_KEY = os.getenv("API_ENGINE_STORAGE_KEY")
@@ -56,6 +62,21 @@ class Config:
     EVALUATION_AGENTS_FILE = os.getenv("EVALUATION_AGENTS_FILE") or str(Path(__file__).with_name("evaluation_agents.json"))
     EVALUATION_LOCAL_SKILL_ROOTS = os.getenv("EVALUATION_LOCAL_SKILL_ROOTS", os.pathsep.join([str(Path(__file__).resolve().parents[2]), str(Path.home() / ".codex/skills"), str(Path.home() / ".agents/skills")])).split(os.pathsep)
     EVALUATION_GIT_HOSTS = os.getenv("EVALUATION_GIT_HOSTS", "github.com,gitlab.com,gitee.com").split(",")
+
+    # Project-scoped Skill acceptance; explicit opt-in after isolated runner setup.
+    SKILL_EVALUATION_WORKER_ENABLED = os.getenv("SKILL_EVALUATION_WORKER_ENABLED", "false").lower() in {"1", "true", "yes"}
+    SKILL_EVALUATION_RUNTIMES_FILE = os.getenv("SKILL_EVALUATION_RUNTIMES_FILE") or str(Path(__file__).with_name("skill_evaluation_runtimes.json"))
+    SKILL_EVALUATION_STORAGE_DIR = os.getenv("SKILL_EVALUATION_STORAGE_DIR") or str(Path(__file__).resolve().parents[2] / "skill-evaluation-packages")
+    SKILL_EVALUATION_RESULTS_DIR = os.getenv("SKILL_EVALUATION_RESULTS_DIR") or str(Path(__file__).resolve().parents[2] / "skill-evaluation-results")
+    SKILL_EVALUATION_DOCKER_BIN = os.getenv("SKILL_EVALUATION_DOCKER_BIN", "docker")
+    SKILL_EVALUATION_GIT_HOSTS = [host.strip() for host in os.getenv("SKILL_EVALUATION_GIT_HOSTS", "github.com").split(",") if host.strip()]
+    SKILL_EVALUATION_MAX_UPLOAD_BYTES = int(os.getenv("SKILL_EVALUATION_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+    SKILL_EVALUATION_MAX_UNITS = int(os.getenv("SKILL_EVALUATION_MAX_UNITS", "1800"))
+    SKILL_EVALUATION_MAX_PENDING_RUNS = int(os.getenv("SKILL_EVALUATION_MAX_PENDING_RUNS", "20"))
+    SKILL_EVALUATION_MAX_CONCURRENT_RUNS = int(os.getenv("SKILL_EVALUATION_MAX_CONCURRENT_RUNS", "20"))
+    SKILL_EVALUATION_PROJECT_CONCURRENCY = int(os.getenv("SKILL_EVALUATION_PROJECT_CONCURRENCY", "2"))
+    SKILL_EVALUATION_LEASE_SECONDS = float(os.getenv("SKILL_EVALUATION_LEASE_SECONDS", "60"))
+    SKILL_EVALUATION_PIPELINE_USER_IDS = [int(value.strip()) for value in os.getenv("SKILL_EVALUATION_PIPELINE_USER_IDS", "").split(",") if value.strip()]
 
 
 class DevelopmentConfig(Config):

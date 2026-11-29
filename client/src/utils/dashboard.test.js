@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparisonText, dashboardCsv, duration, number, percent } from './dashboard'
+import { comparisonText, dashboardCsv, dashboardEvaluationCards, duration, legacyEvaluationSummary, number, percent } from './dashboard'
 import { distributionOption, trendOption } from './dashboardCharts'
 
 // Read the generated CSV as a spreadsheet would, including quoted newlines.
@@ -138,10 +138,10 @@ describe('dashboard CSV export', () => {
     expect(recent).toEqual([["'  @SUM(A1)", "'+项目", 'test_case', 'failed', '1', '0', '2026-11-05T02:00:00Z']])
   })
 
-  it('exports current-user evaluations with their own checks and lifecycle counts independently of project scope', () => {
+  it('exports current-user Agent/CLI checks independently of project scope and never exports legacy Skill rows', () => {
     const data = snapshot()
     data.evaluations = {
-      scope: 'current_user', total: 7, pass_rate: 52.94, check_count: 17,
+      scope: 'current_user_agent_cli', total: 4, pass_rate: 52.94, check_count: 17,
       by_type: [
         { type: 'skill', total: 3, completed: 2, running: 1, pending: 0, failed: 0 },
         { type: 'agent', total: 4, completed: 1, running: 0, pending: 2, failed: 1 },
@@ -149,16 +149,31 @@ describe('dashboard CSV export', () => {
       ],
     }
     const rows = parseCsv(dashboardCsv(data))
-    const evaluationRows = sectionRows(rows, '个人测评（独立于项目筛选）')
-    expect(evaluationRows.slice(0, 3)).toEqual([
-      ['skill', '3', '2', '1', '0', '0'],
+    const evaluationRows = sectionRows(rows, '个人 Agent/CLI 测评（独立于项目筛选，不含 Skill）')
+    expect(evaluationRows.slice(0, 2)).toEqual([
       ['agent', '4', '1', '0', '2', '1'],
       ['cli', '0', '0', '0', '0', '0'],
     ])
-    expect(rows.find(row => row[0] === '测评断言通过率(%)')).toEqual(['测评断言通过率(%)', '52.94', '断言数', '17'])
+    expect(rows.some(row => row[0] === 'skill')).toBe(false)
+    expect(rows.find(row => row[0] === 'Agent/CLI 测评断言通过率(%)')).toEqual(['Agent/CLI 测评断言通过率(%)', '52.94', '断言数', '17'])
     expect(rows.find(row => row[0] === '通过率(%)')).toEqual(['通过率(%)', ''])
     data.filters.project_id = null
-    expect(sectionRows(parseCsv(dashboardCsv(data)), '个人测评（独立于项目筛选）')).toEqual(evaluationRows)
+    expect(sectionRows(parseCsv(dashboardCsv(data)), '个人 Agent/CLI 测评（独立于项目筛选，不含 Skill）')).toEqual(evaluationRows)
+  })
+
+  it('does not relabel an older mixed Skill aggregate as new Skill results or Agent/CLI assertion rates', () => {
+    const data = snapshot()
+    data.evaluations = { scope: 'current_user', total: 103, completed: 101, pass_rate: 99.8, check_count: 900,
+      by_type: [{ type: 'skill', total: 100, completed: 100, running: 0, pending: 0, failed: 0 }, { type: 'agent', total: 3, completed: 1, running: 0, pending: 1, failed: 1 }] }
+    const summary = legacyEvaluationSummary(data.evaluations)
+    expect(summary).toMatchObject({ total: 3, completed: 1, pass_rate: null, check_count: null })
+    const skillCard = dashboardEvaluationCards(data.evaluations).find(item => item.type === 'skill')
+    expect(skillCard).toMatchObject({ route: 'SkillEvaluation', isWorkspace: true })
+    expect(skillCard).not.toHaveProperty('total')
+    expect(skillCard).not.toHaveProperty('completed')
+    const rows = parseCsv(dashboardCsv(data))
+    expect(rows.find(row => row[0] === 'Agent/CLI 测评断言通过率(%)')).toEqual(['Agent/CLI 测评断言通过率(%)', '', '断言数', ''])
+    expect(rows.some(row => row[0] === 'skill')).toBe(false)
   })
 
   it('exports defect and case status distributions without merging their labels or counts', () => {

@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test:skill-evaluation": "vitest run src/views/SkillEvaluationWorkbench.test.js src/views/SkillEvaluationWorkbench.render.test.js src/components/skill-evaluation src/utils/skillEvaluation.test.js src/api/skillEvaluation.test.js src/utils/dashboard.test.js src/components/AppHeader.test.js",
+    "test:files": "vitest run src/api/files.test.js src/views/Files.test.js src/views/Toolbox.files.test.js",
     "test:engine": "vitest run src/utils/apiEngine.test.js src/utils/apiRequestTarget.test.js src/api/apiEngine.test.js src/utils/requestCurl.test.js src/utils/requestCurlHighlight.test.js src/utils/responseBody.test.js src/components/ApiDetailPanel.test.js src/components/JsonEditor.test.js src/components/ResponseBodyViewer.test.js src/views/ProjectDetail.test.js"
   },
   "dependencies": {

@@ -110,3 +110,9 @@ cache/
 .tmp/
 .tools/
 evaluation-results/
+skill-evaluation-packages/
+skill-evaluation-results/
+skill-evaluation-certificates/
+file-storage/
+instance/files/
+app/instance/files/

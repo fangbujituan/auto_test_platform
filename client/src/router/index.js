@@ -99,16 +99,22 @@ const routes = [
     {
       path: `/evaluations/${type}`,
       name,
-      component: () => import('../views/SkillEvaluationList.vue'),
+      component: type === 'skill' ? () => import('../views/SkillEvaluationWorkbench.vue') : () => import('../views/SkillEvaluationList.vue'),
       meta: { requiresAuth: true, title, evaluationType: type }
     },
     {
       path: `/evaluations/${type}/:evaluationId`,
       name: `${name}Detail`,
-      component: () => import('../views/SkillEvaluation.vue'),
+      component: type === 'skill' ? () => import('../views/SkillEvaluationWorkbench.vue') : () => import('../views/SkillEvaluation.vue'),
       meta: { requiresAuth: true, title: '测评详情', evaluationType: type }
     }
   ]),
+  {
+    path: '/files',
+    name: 'Files',
+    component: () => import('../views/Files.vue'),
+    meta: { requiresAuth: true, title: '文件中心' }
+  },
   {
     path: '/toolbox',
     name: 'Toolbox',
