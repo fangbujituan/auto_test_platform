@@ -36,13 +36,13 @@ source venv/bin/activate
 ### 3. 安装依赖
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-这是完整平台运行依赖的统一入口，已包含 API 引擎核心和平台运行依赖子集，无需逐个安装分层文件。运行依赖不包含 pytest；开发或执行后端测试时，额外安装：
+根目录的 `requirements.txt` 统一声明完整平台和 API 引擎的运行依赖。pytest 是额外安装的测试工具，不属于运行依赖；开发或执行后端测试时使用：
 
 ```bash
-pip install -r requirements-engine-test.txt
+python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 ```
 
 ### 4. 配置数据库

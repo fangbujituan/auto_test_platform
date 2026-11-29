@@ -16,8 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制统一入口及其递归引用的运行依赖文件；镜像不安装测试依赖
-COPY requirements.txt requirements-engine-host.txt requirements-engine.txt ./
+# 复制唯一运行依赖清单；镜像不安装测试依赖
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 复制后端代码

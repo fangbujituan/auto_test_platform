@@ -7,16 +7,28 @@
 #                （SQLAlchemy issue #12298），且部分二进制包尚未提供 3.14 wheel
 #   - 推荐版本：3.13
 #
-# 公共依赖及版本约束通过 -r 复用，仅在所属文件中声明一次。
+# 所有运行依赖及版本约束统一在本文件声明。
 # 运行平台：python -m pip install -r requirements.txt
-# 开发测试：再安装 requirements-engine-test.txt；pytest 不属于运行依赖。
+# 开发测试：python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
+# pytest 仅用于测试，不属于运行依赖。
 # AI 生态保留现有版本策略，由 pip 统一解析兼容组合。
 # ============================================================================
 
 # ============================================================================
 # 公共运行依赖：Web / 数据库 / 调度 / API 引擎
 # ============================================================================
--r requirements-engine-host.txt
+requests>=2.31.0,<3
+jsonschema>=4.18.0,<5
+flask>=3.1.0
+flask-sqlalchemy>=3.1.0
+flask-smorest>=0.44.0
+marshmallow>=3.20.0
+# Python 3.13 兼容性要求 SQLAlchemy >=2.0.36。
+sqlalchemy>=2.0.36
+pymysql>=1.1.0
+cryptography>=42.0.0
+APScheduler>=3.10.0
+croniter>=1.4.0
 
 # 完整平台使用的额外 Web 依赖
 flask-cors>=4.0.0

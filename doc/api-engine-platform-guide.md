@@ -1,6 +1,6 @@
 # ATP API 引擎 v2 平台接入与切换
 
-本说明对应 `app/services/api_engine_host.py`、`app/routes/api_engine.py` 与 `app/models/api_engine_run.py`。核心规格和离线用法见 [引擎 README](../app/engine/api_engine/README.md)，整体交付范围见 [交付记录](api-engine-upgrade-delivery.md)。完整平台统一使用 `pip install -r requirements.txt` 安装运行依赖，其中已包含 API 引擎核心与平台运行依赖子集。默认配置模板见 `.env.example`。实现默认关闭新执行入口；本文的测试均未调用真实业务接口，也未部署或切换生产流量。
+本说明对应 `app/services/api_engine_host.py`、`app/routes/api_engine.py` 与 `app/models/api_engine_run.py`。核心规格和离线用法见 [引擎 README](../app/engine/api_engine/README.md)，整体交付范围见 [交付记录](api-engine-upgrade-delivery.md)。完整平台和 API 引擎统一使用 `python -m pip install -r requirements.txt` 安装运行依赖。默认配置模板见 `.env.example`。实现默认关闭新执行入口；本文的测试均未调用真实业务接口，也未部署或切换生产流量。
 
 ## 配置与授权
 
@@ -130,10 +130,10 @@
 
 ## 可复现验证
 
-以下命令在已安装完整平台运行依赖的虚拟环境中执行，额外安装测试依赖。若只准备最小 API 引擎平台验收环境，应安装 `requirements-engine-host.txt` 和 `requirements-engine-test.txt`；host 文件只是运行依赖子集，不自带 pytest，也不替代完整平台安装。
+以下命令在项目虚拟环境中安装统一运行依赖，并额外安装测试工具 pytest。pytest 不属于运行依赖；核心与平台测试共用这一安装入口。
 
 ```sh
-venv/bin/python -m pip install -r requirements-engine-test.txt
+venv/bin/python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 venv/bin/python -m pytest -c pytest-engine.ini -q tests/api_engine/platform/test_host.py
 npm --prefix client run test:engine
 npm --prefix client run build

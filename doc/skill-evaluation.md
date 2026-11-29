@@ -38,7 +38,7 @@
 
 Web 与 worker 需要共享数据库、冻结包目录、证据目录、运行组合配置。证据及配置不通过公开静态目录暴露。使用远端 Docker daemon 时，bind mount 路径由 daemon 所在机器解释，必须保证相同受控路径可见；首轮验证建议使用同机专用 Linux worker。
 
-完整平台继续使用 `requirements.txt` 安装；`jsonschema` 已在平台引擎依赖中，不把 pytest 混入运行依赖。测试环境单独安装开发测试工具。
+完整平台和 API 引擎统一使用 `requirements.txt` 安装运行依赖，其中已声明 `jsonschema`。pytest 是测试环境额外安装的工具，不属于运行依赖。
 
 关键配置见 `.env.example`：
 
@@ -145,6 +145,7 @@ venv/bin/python -m app.services.skill_evaluation_worker
 离线回归命令：
 
 ```bash
+venv/bin/python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 venv/bin/python -m pytest -q app/tests/test_skill_evaluation_*.py
 npm --prefix client run test:skill-evaluation
 npm --prefix client run build

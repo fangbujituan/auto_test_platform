@@ -185,9 +185,10 @@ venv/bin/python -m app.migrations.requirement_migration
 
 ## 验证命令与结果
 
-测试依赖使用 `requirements-engine-test.txt`。后端使用临时 SQLite 和真实测试会话：
+运行依赖统一由 `requirements.txt` 安装，测试工具 pytest 额外安装。后端使用临时 SQLite 和真实测试会话：
 
 ```bash
+venv/bin/python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 venv/bin/python -m pytest \
   app/tests/test_requirement_workbench.py \
   app/tests/test_requirement_collaboration.py \

@@ -99,7 +99,7 @@ flowchart LR
 
 - [x] **交付：** 可直接注入变量、目标、客户端、注册器、时钟和报告器的纯运行入口；平台配置解析移至宿主适配；保留现有门面和统一 Runner。解决根包与引擎包的导入副作用。
 - **代码落点：** [app 包入口](../app/__init__.py)、[引擎包入口](../app/engine/api_engine/__init__.py)、[engine.py](../app/engine/api_engine/engine.py)、[context.py](../app/engine/api_engine/context.py)、[平台配置适配](../app/engine/api_engine/variables/prefix_url.py)。
-- **验收：** 最小依赖环境中无 Flask、无平台 DB、无个人 .env，正常导入并执行假客户端单步/链路；不使用 sys.modules 伪造 app 包。原 create_app 和平台入口仍能正常装配。
+- **验收：** 独立子进程中禁止导入 Flask/ORM/AI 模块，不连接平台 DB、不读取个人 .env，正常导入并执行假客户端单步/链路；不使用 sys.modules 伪造 app 包。原 create_app 和平台入口仍能正常装配。
 - **依赖 / 需求：** EN-01；FR-01、NFR-01。无需拆仓库或改变部署拓扑。
 
 ### EN-04：版本化规格、预检、能力发现和策略约束
@@ -169,7 +169,7 @@ flowchart LR
 
 ### EN-13：P0 集成验收与可独立交付
 
-- [x] **交付：** P0 需求到样例/证据的完整索引、最小依赖测试入口、平台临时库集成套件、前端状态映射检查、迁移演练结果与兼容差异清单。
+- [x] **交付：** P0 需求到样例/证据的完整索引、统一依赖安装与独立测试入口、平台临时库集成套件、前端状态映射检查、迁移演练结果与兼容差异清单。
 - **验收：** 需求 FR-01～09、FR-15、NFR-01～05 全覆盖；正式离线核心入口无网络/凭证/真实 DB；本地阻塞与持久化集成验证分层执行；P1 未启用时预检拒绝；资源 100 次结束/失败/取消后无泄漏。已知必需失败不得靠 skip/xfail 通过。
 - **依赖：** EN-01～12。完成后形成可交付 P0 基线，不以 P1 尚未完成阻断；“可交付”不等于本轮已部署。
 
@@ -251,14 +251,15 @@ flowchart LR
 
 | 层 | 验证范围 | 环境约束与通过条件 |
 |---|---|---|
-| 纯核心 | 规格、预检、变量、断言、状态真值表、调度、假报告、P1 纯组件 | 无 Flask/平台 DB/凭证，禁止 socket；使用假时钟，不靠真实 sleep 证明时序 |
+| 纯核心 | 规格、预检、变量、断言、状态真值表、调度、假报告、P1 纯组件 | 核心不导入 Flask，无平台 DB/凭证，禁止 socket；使用假时钟，不靠真实 sleep 证明时序 |
 | 传输与本机控制 | 请求 bytes、慢响应、实际取消/硬截止、子进程或连接资源回收 | 独立本地受控端点/故障进程；仅 loopback，禁止访问业务网络；有外部看门狗防测试挂起 |
 | 平台集成 | 认证授权、全部入口、幂等竞争、取消竞争、迁移、报告失败 | 显式临时数据库；测试配置禁止回退个人 .env 或开发库；目标方言测试验证约束/事务 |
 | 调用与展示 | 假 Agent 合同、同步/异步接口、旧字段适配、页面状态和统计 | 假业务响应＋临时平台存储；前端构建不能替代状态映射断言 |
 
-正式验证命令（从项目根目录执行）：
+正式验证命令（从项目根目录执行；pytest 作为测试工具额外安装，不属于运行依赖）：
 
 ```bash
+python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 python -m pytest -c pytest-engine.ini tests/api_engine/unit tests/api_engine/contracts
 python -m pytest -c pytest-engine.ini tests/api_engine/transport
 python -m pytest -c pytest-engine.ini tests/api_engine/platform
@@ -266,7 +267,7 @@ npm --prefix client run test:engine
 npm --prefix client run build
 ```
 
-EN-03 配套最小核心测试依赖，平台测试依赖单独声明。transport/platform 测试启动器必须要求显式测试环境，缺少配置直接拒绝，不能静默切换真实资源。迁移测试新增专用临时数据库/临时卷配置，不直接运行现有 docker-compose 或 app.init_all，以免使用持久卷、个人配置或初始化业务数据。已新增前端 test:engine 和 .github/workflows/api-engine.yml；真实 MySQL 使用专用临时实例脚本，CI 配置使用一次性 MySQL 8.4 服务。配置已提交到工作区，本地验证不等同远端 CI 已运行。
+EN-03 原先采用最小依赖分层，现统一由根目录的 `requirements.txt` 声明运行依赖，pytest 额外安装。独立入口仍须通过禁止 Flask/ORM/AI 导入的契约测试；这项要求与环境是否已安装平台依赖无关。transport/platform 测试启动器必须要求显式测试环境，缺少配置直接拒绝，不能静默切换真实资源。迁移测试新增专用临时数据库/临时卷配置，不直接运行现有 docker-compose 或 app.init_all，以免使用持久卷、个人配置或初始化业务数据。已新增前端 test:engine 和 .github/workflows/api-engine.yml；真实 MySQL 使用专用临时实例脚本，CI 配置使用一次性 MySQL 8.4 服务。配置已提交到工作区，本地验证不等同远端 CI 已运行。
 
 现有 [Dashboard 回归说明](dashboard.md) 与 [测评回归说明](evaluations.md) 可用于核对 app 导入/装配、状态统计等改动的影响；它们不替代引擎验收。EN-03/12 按实际影响选择相关既有回归，并先确认依赖与临时环境。
 

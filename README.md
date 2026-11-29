@@ -129,9 +129,9 @@ Migration 脚本 + 索引优化 + utf8mb4_unicode_ci → 变更可追溯，支�
 
 ```
 auto_test_platform/
+├── requirements.txt          # 统一 Python 运行依赖
 ├── app/                      # 后端（Flask）
 │   ├── flask_app.py          # Flask 应用工厂
-│   ├── requirements.txt      # Python 依赖
 │   ├── config/               # 配置模块
 │   │   └── settings.py       # 数据库连接、环境配置
 │   ├── models/               # 数据模型（ORM）
@@ -264,13 +264,13 @@ python -m venv venv
 # source venv/bin/activate     # Linux/Mac
 
 # 安装完整平台运行依赖
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-`requirements.txt` 是完整平台的统一安装入口，会自动包含 API 引擎核心和平台运行依赖子集，无需逐个安装分层文件。运行依赖不包含 pytest；开发或执行后端测试时，额外安装：
+`requirements.txt` 统一声明完整平台和 API 引擎的运行依赖。pytest 是额外安装的测试工具，不属于运行依赖；开发或执行后端测试时使用：
 
 ```bash
-pip install -r requirements-engine-test.txt
+python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 ```
 
 创建数据库：
@@ -364,7 +364,7 @@ npm run dev
 - Pandas + Openpyxl — Excel 数据处理
 - python-dotenv — 环境变量加载
 - Werkzeug — 密码哈希
-- pytest — 单元测试
+- pytest — 单元测试工具（额外安装）
 
 ### 前端
 - Vue 3 + Vite

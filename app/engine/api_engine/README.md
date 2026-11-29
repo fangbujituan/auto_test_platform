@@ -6,10 +6,10 @@ ATP 原有 Spec → Loader → Context → Runner → HTTP/检查 → Reporter �
 
 ## 独立调用
 
-完整平台仍统一使用 `pip install -r requirements.txt` 安装。只独立调用 API 引擎时，可以安装最小核心依赖，不需要 Flask、ORM、个人 `.env` 或 AI 依赖：
+完整平台和 API 引擎统一从项目根目录的 `requirements.txt` 安装运行依赖。引擎仍支持独立调用：核心入口不导入 Flask、ORM 或 AI 模块，也不读取个人 `.env` 或平台数据库。安装清单合并不改变这一装配边界。
 
 ```bash
-python -m pip install -r requirements-engine.txt
+python -m pip install -r requirements.txt
 ```
 
 Python 脚本使用主入口保护，支持 spawn 子进程：
@@ -130,16 +130,17 @@ HTTP、断言、提取、鉴权、观察器与自定义 Reporter 在可终止的
 
 原 `run_inline_request/run_inline_sequence/run_single_api/run_api_sequence/run_test_case/run_test_cases/run_automation_task` 门面仍保留，平台 Loader 负责解析数据库模型。旧调试入口公开 debug 有效模式；业务错误、缺检查和报告失败不再映射为无条件通过。新存储和页面先部署，新执行开关默认关闭；开启/回退步骤见平台指南。
 
-完整平台已安装 `requirements.txt` 后，执行下面的引擎测试时额外安装 `requirements-engine-test.txt`。下列命令分别用于最小核心测试环境和最小平台测试环境；`requirements-engine-host.txt` 是包含核心的平台运行依赖子集，不包含 pytest，不能替代完整平台安装。
+核心与平台测试共用统一运行依赖，并额外安装测试工具 pytest。独立运行契约通过子进程禁止导入 Flask/ORM/AI 模块来验证，不以测试环境未安装这些包为前提。
 
 ```bash
-# 最小核心测试环境
-python -m pip install -r requirements-engine-test.txt
+# 安装运行依赖和额外测试工具
+python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
+
+# 核心与本机传输测试
 python -m pytest -c pytest-engine.ini tests/api_engine/unit tests/api_engine/contracts
 python -m pytest -c pytest-engine.ini tests/api_engine/transport
 
-# 最小平台测试环境：运行依赖与测试工具一起安装
-python -m pip install -r requirements-engine-host.txt -r requirements-engine-test.txt
+# 平台集成测试
 python -m pytest -c pytest-engine.ini tests/api_engine/platform
 python scripts/verify_api_engine_local_mysql.py
 npm --prefix client run test:engine

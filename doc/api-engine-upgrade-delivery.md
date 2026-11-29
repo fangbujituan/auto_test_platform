@@ -20,7 +20,7 @@
 | EN-10 | 加密运行快照、幂等、容量、领取/取消 CAS、租约恢复、加法迁移 | `platform/test_host.py`，临时 SQLite 与真实 MySQL |
 | EN-11 | inline/API/TestCase/manual/cron/webhook 统一宿主，唯一 scheduler | 平台参数化入口与 cron 修订/触发时刻用例 |
 | EN-12 | 统一 HTTP 契约、实际项目权限、状态展示、轮询与幂等恢复 | platform HTTP 用例、`client/src/{api,utils}/apiEngine.test.js` |
-| EN-13 | 独立依赖与测试入口、100 次生命周期回归、前后端/数据库分层 | pytest-engine.ini、requirements-engine*.txt、独立运行测试 |
+| EN-13 | 统一依赖安装与独立测试入口、100 次生命周期回归、前后端/数据库分层 | pytest-engine.ini、requirements.txt、独立运行测试 |
 | EN-14 | 授权根目录 JSON、摘要、数据行/matrix、各维度隔离 | unit/core 与组合工作流 |
 | EN-15 | Header/Bearer、刷新提供器、最终准备 bytes 签名与防修改 | auth_poll、loopback HMAC 校验 |
 | EN-16 | 显式授权幂等重试、共享上限/键、恢复标记 | extensions_execution、review 与组合工作流 |
@@ -43,9 +43,10 @@
 - MySQL 9.7.1 私有临时实例：**28 passed**（104.26 秒），覆盖全部 22 项平台事务与 6 项观察器验收；仅有既有 Query.get 弃用告警。
 - 组合工作流覆盖 2 行 × 2 目标、401 刷新与重试、跨目标比较、轮询、主检查失败、取消后获准清理；验证 12 个实例、16 个 attempt、8 个测试及 4 个独立观察。
 
-以下是完整重跑命令；本轮最终验收采用上述分批方式，生命周期与 Header 回归均已实际执行：
+以下是按当前统一安装入口重跑的命令，pytest 作为测试工具额外安装，不属于运行依赖。本轮最终验收采用上述分批方式，生命周期与 Header 回归均已实际执行：
 
 ```bash
+venv/bin/python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 venv/bin/python -m pytest -c pytest-engine.ini tests/api_engine/unit tests/api_engine/contracts tests/api_engine/transport tests/api_engine/platform -q
 venv/bin/python scripts/verify_api_engine_local_mysql.py
 venv/bin/python -m pytest -c pytest-engine.ini app/tests/test_dashboard_overview.py app/tests/test_evaluation_api.py app/tests/test_evaluation_runner.py -q
@@ -55,7 +56,7 @@ npm --prefix client run build
 
 MySQL 验证脚本使用已安装的 mysqld，忽略系统配置，在新建 `/tmp/atp-mysql-*` 中初始化数据，关闭 TCP/MySQLX，仅开私有 Unix socket；测试结束停止自己启动的进程并删除临时数据。不使用现有 docker-compose 或业务数据库。观察器验收单独点名收集，缺环境直接失败，不用 skip 冒充通过。
 
-CI 配置包括 Python 3.11/3.13 核心、临时平台测试、MySQL 8.4 服务与 Node 22 前端。此处记录本机结果；尚未推送执行远端 CI，也未把 MySQL 9.7.1 的本机结论当作 8.4 实测结论。
+CI 配置包括 Python 3.11/3.13 核心、临时平台测试、MySQL 8.4 服务与 Node 22 前端。Python 环境统一安装 `requirements.txt` 并额外安装 pytest；核心独立性由禁止 Flask/ORM/AI 导入的子进程契约验证。此处记录本机结果；尚未推送执行远端 CI，也未把 MySQL 9.7.1 的本机结论当作 8.4 实测结论。
 
 ## 性能基准与执行边界
 

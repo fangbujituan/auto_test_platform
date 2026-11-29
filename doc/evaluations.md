@@ -58,10 +58,10 @@ ATP 通过 argv 调用官方 skill-up，不复制其源码。当前适配器已�
 
 ## 验证
 
-先用 `pip install -r requirements.txt` 安装完整平台运行依赖，再额外安装测试依赖。运行依赖不包含 pytest。
+运行依赖统一由根目录的 `requirements.txt` 安装；以下命令同时额外安装测试工具 pytest，pytest 不属于运行依赖。
 
 ```sh
-venv/bin/python -m pip install -r requirements-engine-test.txt
+venv/bin/python -m pip install -r requirements.txt 'pytest>=8.0.0,<9'
 venv/bin/python -m pytest app/tests/test_evaluation_api.py app/tests/test_evaluation_runner.py -q
 cd client
 npx vitest run src/api/evaluation.test.js
