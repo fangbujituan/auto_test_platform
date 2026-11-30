@@ -29,24 +29,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(isCase = true, response = {}) {
+async function mount(isCase = true, response = {}, options = {}) {
   const editableApi = reactive({ name: '正常下单', method: 'POST', base_url: 'https://example.test', path: '/orders',
     description: '', status: 1, params: {}, headers: {}, body: {}, body_type: 'json' })
-  const send = vi.fn(), saveAsCase = vi.fn()
+  const send = vi.fn(), save = vi.fn(), saveAsCase = vi.fn()
+  const state = reactive({ isNew: false, saving: false, testing: false, ...options })
   const responseData = reactive({ statusCode: 0, body: null, ...response })
   host = document.createElement('div')
   document.body.append(host)
   app = createApp({ render: () => h(ApiDetailPanel, {
     editableApi, isCase, responseData,
     apiData: { id: 1, created_at: '2026-11-28 10:00:00', updated_at: '2026-11-28 11:00:00' },
+    ...state,
     caseBreadcrumbs: [{ id: 'folder_1', type: 'folder', name: '电商' },
       { id: 'folder_2', type: 'folder', name: '订单模块' }, { id: 'api_1', type: 'api', name: '创建订单' }],
-    onSend: send, onSaveAsCase: saveAsCase,
+    onSend: send, onSave: save, onSaveAsCase: saveAsCase,
   }) })
   app.use(ElementPlus)
   app.mount(host)
   await settle()
-  return { editableApi, send, saveAsCase, responseData }
+  return { editableApi, send, save, saveAsCase, responseData, state }
 }
 
 async function editName(value) {
@@ -83,6 +85,8 @@ describe('interface case detail layout and name editing', () => {
     expect([...breadcrumb.querySelectorAll('li')].map(node => node.textContent)).toEqual(['电商', '订单模块', '创建订单', '正常下单'])
     expect(breadcrumb.querySelectorAll('.case-breadcrumb-separator')).toHaveLength(3)
     expect(host.querySelector('.api-save-btn')).toBeNull()
+    expect(host.querySelector('.api-save-interface-btn')).toBeNull()
+    expect(host.querySelector('.api-draft-hint')).toBeNull()
     const meta = host.querySelector('.api-meta-line')
     expect(meta.querySelector('.api-name-input')).toBeNull()
     expect(meta.querySelector('.folder-select')).toBeNull()
@@ -100,8 +104,64 @@ describe('interface case detail layout and name editing', () => {
     expect(host.querySelector('.case-breadcrumb')).toBeNull()
     expect(host.querySelector('.api-name-input')).not.toBeNull()
     expect(host.querySelector('.folder-select')).not.toBeNull()
+    expect(host.querySelector('.api-save-interface-btn')).toBeNull()
+    expect(host.querySelector('.api-draft-hint')).toBeNull()
     host.querySelector('.api-save-btn').click()
     expect(saveAsCase).toHaveBeenCalledOnce()
+  })
+
+  it('offers explicit saving for a draft and only offers Save as case after the API is saved', async () => {
+    const { send, save, saveAsCase, state } = await mount(false, {}, { isNew: true, apiData: null })
+    const saveButton = host.querySelector('.api-save-interface-btn')
+    expect(saveButton.textContent.trim()).toBe('保存接口')
+    expect(host.querySelector('.api-meta-line .api-draft-hint').textContent).toBe('未保存 · 发送仅用于调试，保存接口后可保存为用例')
+    expect(host.querySelector('.api-save-btn')).toBeNull()
+    saveButton.click()
+    expect(save).toHaveBeenCalledOnce()
+    expect(send).not.toHaveBeenCalled()
+    expect(saveAsCase).not.toHaveBeenCalled()
+    state.isNew = false
+    await settle()
+    expect(host.querySelector('.api-save-interface-btn')).toBeNull()
+    expect(host.querySelector('.api-draft-hint')).toBeNull()
+    expect(host.querySelector('.api-save-btn')).not.toBeNull()
+    host.querySelector('.api-save-btn').click()
+    expect(saveAsCase).toHaveBeenCalledOnce()
+  })
+
+  it('disables draft actions during saving and restores them when saving finishes', async () => {
+    const { send, save, saveAsCase, state } = await mount(false, {}, { isNew: true, saving: true, apiData: null })
+    for (const selector of ['.glass-send-btn', '.api-save-interface-btn']) {
+      const button = host.querySelector(selector)
+      expect(button.disabled).toBe(true)
+      button.click()
+    }
+    expect(host.querySelector('.api-save-interface-btn').classList.contains('is-loading')).toBe(true)
+    expect(host.querySelector('.api-save-btn')).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(saveAsCase).not.toHaveBeenCalled()
+    state.saving = false
+    await settle()
+    host.querySelector('.glass-send-btn').click()
+    host.querySelector('.api-save-interface-btn').click()
+    expect(send).toHaveBeenCalledOnce()
+    expect(save).toHaveBeenCalledOnce()
+    expect(host.querySelector('.api-save-btn')).toBeNull()
+    expect(saveAsCase).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('allows sending an existing resource while saving for isCase=%s', async isCase => {
+    const { send, state } = await mount(isCase, {}, { saving: true })
+    const button = host.querySelector('.glass-send-btn')
+    expect(button.disabled).toBe(false)
+    button.click()
+    expect(send).toHaveBeenCalledOnce()
+    state.testing = true
+    await settle()
+    expect(button.disabled).toBe(true)
+    button.click()
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it('keeps an edited name as a local draft on blur without invoking save', async () => {

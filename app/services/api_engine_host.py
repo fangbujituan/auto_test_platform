@@ -128,7 +128,7 @@ def _secret_values(value):
     return values
 
 
-def prepare(payload, project_id, environment_id=None):
+def prepare(payload, project_id, environment_id=None, *, draft_request=False):
     """Resolve project config once, then freeze it in encrypted run input."""
     from app.models.project import Project
     from app.models.api import Api
@@ -202,6 +202,15 @@ def prepare(payload, project_id, environment_id=None):
         urls = [row.url for row in selected]
         urls += [url for row in Api.query.filter_by(project_id=project_id).all() for url in (row.base_url, row.path)]
         urls += [row.url for row in TestCase.query.filter_by(project_id=project_id).all()]
+        if draft_request:
+            # Saved API debugging derives permitted origins from stored targets.
+            # Draft debugging has no stored target: include only this request's
+            # resolved destination, without changing explicit project policies.
+            resolver = VariableResolver()
+            for item in spec.get("requests", []):
+                if isinstance(item, dict):
+                    url = resolver.render_string(item.get("url") or "", variables)
+                    urls.append(url if url.startswith(("http://", "https://")) else item.get("base_url"))
         policy["allowed_origins"] = sorted({origin for url in urls
             if (origin := _origin(VariableResolver().render_string(url, variables) if isinstance(url, str) else url))})
     policy.setdefault("credential_refs", [])
@@ -270,7 +279,10 @@ def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=No
     if not actor_key or len(actor_key) > 100:
         raise HostError("invalid_actor", "缺少执行身份")
     cipher = _cipher()
-    envelope = prepare(payload, project_id, environment_id)
+    # Source is supplied by authenticated route adapters, never by the inline
+    # request body. Generic inline submissions keep their existing allowlist.
+    envelope = prepare(payload, project_id, environment_id,
+                       draft_request=(source or {}).get("type") == "api_draft")
     if len(_canonical(envelope)) > int(current_app.config.get("API_ENGINE_MAX_INPUT_BYTES", 4_000_000)):
         raise HostError("spec_too_large", "有效执行配置超过宿主限制", 413)
     validation = engine_factory().validate(envelope["payload"], context=context_for(envelope))

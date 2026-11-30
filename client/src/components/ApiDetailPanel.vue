@@ -91,12 +91,15 @@
           spellcheck="false"
         />
       </div>
-      <button type="button" class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing" :aria-busy="testing">
+      <button type="button" class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing || (isNew && saving)" :aria-busy="testing">
         <span class="glass-send-inner">
           <span>{{ testing ? '发送中…' : '发送' }}</span>
         </span>
       </button>
-      <el-button v-if="!isCase" class="api-save-btn" size="large" @click="$emit('save-as-case')" :loading="saving">
+      <el-button v-if="!isCase && isNew" class="api-save-interface-btn" size="large" @click="$emit('save')" :loading="saving" :disabled="saving">
+        保存接口
+      </el-button>
+      <el-button v-if="!isCase && !isNew" class="api-save-btn" size="large" @click="$emit('save-as-case')" :loading="saving" :disabled="saving">
         <span class="api-save-inner">
           <span>保存为用例</span>
         </span>
@@ -143,6 +146,7 @@
         <span class="status-indicator"></span>
         {{ statusConfig.label }}
       </span>
+      <span v-if="!isCase && isNew" class="api-draft-hint">未保存 · 发送仅用于调试，保存接口后可保存为用例</span>
     </div>
 
     <!-- 接口描述 -->
@@ -295,6 +299,7 @@ const props = defineProps({
   testing: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
   isCase: { type: Boolean, default: false },
+  isNew: { type: Boolean, default: false },
   caseBreadcrumbs: { type: Array, default: () => [] },
   folderId: { type: [Number, String], default: null },
   folderOptions: { type: Array, default: () => [] },
@@ -302,7 +307,7 @@ const props = defineProps({
   prefixUrls: { type: Array, default: () => [] }
 })
 
-defineEmits(['send', 'save-as-case', 'update:folderId'])
+defineEmits(['send', 'save', 'save-as-case', 'update:folderId'])
 
 const editingCaseName = ref(false)
 const caseNameInputRef = ref(null)
@@ -853,6 +858,12 @@ defineExpose({ resetEditors })
   color: #909399;
 }
 
+.api-draft-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .meta-value {
   color: var(--el-text-color-secondary);
   font-weight: 400;
@@ -1202,7 +1213,8 @@ defineExpose({ resetEditors })
   cursor: not-allowed;
 }
 /* Match the original send button shape without changing save colors. */
-.api-save-btn {
+.api-save-btn,
+.api-save-interface-btn {
   height: 40px;
   padding: 0 22px;
   border-radius: 12px;

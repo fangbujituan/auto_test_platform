@@ -238,14 +238,16 @@
           :editable-api="activeTab.editableApi"
           :response-data="activeTab.responseData"
           :testing="testingApi"
-          :saving="savingApi"
+          :saving="savingApi || savingCase"
           :folder-id="activeTab.folderId"
           :folder-options="folderTreeOptions"
           :api-data="activeTab.apiData"
           :is-case="activeTab.type === 'api_case'"
+          :is-new="activeTab.isNew"
           :case-breadcrumbs="caseBreadcrumbs"
           :prefix-urls="currentEnvPrefixUrls"
           @send="sendRequest"
+          @save="saveApiChanges"
           @save-as-case="showSaveAsCase"
           @update:folder-id="(val) => { activeTab.folderId = val }"
         />
@@ -457,6 +459,9 @@
         v-model="saveFolderDialogVisible"
         title="选择保存目录"
         width="500px"
+        :close-on-click-modal="!savingApi"
+        :close-on-press-escape="!savingApi"
+        :show-close="!savingApi"
       >
         <el-form label-width="80px">
           <el-form-item label="目录">
@@ -473,7 +478,7 @@
           </el-form-item>
         </el-form>
         <template #footer>
-          <el-button @click="saveFolderDialogVisible = false">取消</el-button>
+          <el-button :disabled="savingApi" @click="saveFolderDialogVisible = false">取消</el-button>
           <el-button type="primary" @click="confirmSaveFolder" :loading="savingApi">
             确认
           </el-button>
@@ -522,7 +527,7 @@ import {
 } from '@element-plus/icons-vue'
 import { getFolderTree, createFolder, updateFolder, deleteFolder, initProjectFolders } from '../api/folder'
 import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest,
-  getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase } from '../api/api'
+  getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase, testApiDraft } from '../api/api'
 import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
 import { apiCaseRequest, apiCasePayload, apiCaseRequestChanges, rebaseApiCaseAfterSave,
   apiResourceKey, findApiResource, cloneApiValue } from '../utils/apiCase'
@@ -768,13 +773,14 @@ const openNewTab = (folderId = null, editableOverride = null) => {
   openTabs.value.push({
     id,
     type: 'api',
+    draftId: crypto.randomUUID(),
     rawId: null,
     folderId,
     name: editableOverride?.name || '新建接口',
     method: editableOverride?.method || 'GET',
     isNew: true,
     modified: true,
-    editableApi: editableOverride || createEmptyApi(),
+    editableApi: { ...createEmptyApi(), ...editableOverride },
     _snapshot: null,
     _snapshotFolderId: null,
     unsavedResponse: null,
@@ -913,13 +919,16 @@ const handleKeyDown = (event) => {
       confirmSaveAsCase()
       return
     }
+    if (saveFolderDialogVisible.value) {
+      return
+    }
     if (activeTab.value) {
       saveApiChanges()
     }
   }
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
     event.preventDefault()
-    if (activeTab.value && !activeTab.value.isNew) {
+    if (activeTab.value) {
       sendRequest()
     }
   }
@@ -1182,12 +1191,12 @@ const handleCurlParsed = (parsed) => {
     description: '',
     headers: parsed.headers || {},
     params: parsed.params || {},
-    body: parsed.body || {},
+    body: Object.prototype.hasOwnProperty.call(parsed, 'body') ? parsed.body : {},
     body_type: parsed.body_type || 'json',
     status: 1
   }
-  openNewTab(null, editableOverride)
-  ElMessage.success('cURL已解析，请编辑后按 Ctrl/Cmd+S 保存接口')
+  openNewTab(currentFolder.value?.raw_id ?? null, editableOverride)
+  ElMessage.success('cURL 已导入，可直接发送调试，点击“保存接口”或按 Ctrl/⌘+S 保存')
 }
 
 // 目录操作
@@ -1370,14 +1379,18 @@ const deleteCurrentApi = () => {
   return tab.type === 'api_case' ? deleteApiCaseConfirm(data) : deleteApiConfirm(data)
 }
 
-const sendTabRequest = (tab) => {
-  const environment_id = currentEnvId.value || undefined
+const sendTabRequest = (tab, editableApi = tab.editableApi, environmentId = currentEnvId.value) => {
+  const environment_id = environmentId || undefined
   const options = { includeRequestSnapshot: true }
+  if (tab.isNew) {
+    return testApiDraft(projectId.value, { ...apiCaseRequest(editableApi), environment_id },
+      { ...options, draftId: tab.draftId })
+  }
   return tab.type === 'api_case'
     ? testApiCase(projectId.value, tab.apiId, tab.rawId, {
-      request: apiCaseRequestChanges(tab.editableApi, tab._snapshot), environment_id,
+      request: apiCaseRequestChanges(editableApi, tab._snapshot), environment_id,
     }, options)
-    : testApiRequest(projectId.value, tab.rawId, { ...apiCaseRequest(tab.editableApi), environment_id }, options)
+    : testApiRequest(projectId.value, tab.rawId, { ...apiCaseRequest(editableApi), environment_id }, options)
 }
 
 // 测试接口
@@ -1416,19 +1429,16 @@ const testApi = async () => {
 
 // 新增：发送请求（使用可编辑的数据）
 const sendRequest = async () => {
-  if (testingApi.value) return
+  if (testingApi.value || (activeTab.value?.isNew && savingApi.value) || savingCase.value || saveCaseDialogVisible.value || saveFolderDialogVisible.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
   }
   
-  if (activeTab.value.isNew) {
-    ElMessage.warning('请先保存接口后再发送请求')
-    return
-  }
-  
   const tab = activeTab.value
-  const targetNotice = tab.type === 'api_case' ? null : getApiRequestTargetNotice(tab.editableApi, currentEnvId.value)
+  const submittedEditable = cloneApiValue(tab.editableApi)
+  const environmentId = currentEnvId.value
+  const targetNotice = tab.type === 'api_case' ? null : getApiRequestTargetNotice(submittedEditable, environmentId)
   if (targetNotice) {
     ElMessage.info(targetNotice)
     return
@@ -1438,7 +1448,8 @@ const sendRequest = async () => {
   const startTime = Date.now()
   
   try {
-    const res = await sendTabRequest(tab)
+    if (disposed || !openTabs.value.includes(tab)) return
+    const res = await sendTabRequest(tab, submittedEditable, environmentId)
     
     if (res.data?.execution_status === 'not_executed') {
       ElMessage.warning(res.data.error?.message || '未发送：请检查接口请求配置')
@@ -1511,6 +1522,7 @@ const sendRequest = async () => {
 // 新增：选择目录对话框（用于新建接口保存时选择目录）
 const saveFolderDialogVisible = ref(false)
 const selectedSaveFolderId = ref(null)
+const saveFolderSourceTabId = ref(null)
 
 // 获取树形目录列表（用于 el-tree-select 层级展示）
 const folderTreeOptions = computed(() => {
@@ -1533,7 +1545,7 @@ const folderTreeOptions = computed(() => {
 
 // 新增：保存接口修改
 const saveApiChanges = async () => {
-  if (savingApi.value) return
+  if (savingApi.value || savingCase.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
@@ -1548,13 +1560,9 @@ const saveApiChanges = async () => {
   if (tab.type === 'api_case') {
     await doUpdateApiCase(tab)
   } else if (tab.isNew) {
-    if (tab.folderId) {
-      selectedSaveFolderId.value = tab.folderId
-      await doCreateApi()
-    } else {
-      selectedSaveFolderId.value = null
-      saveFolderDialogVisible.value = true
-    }
+    selectedSaveFolderId.value = tab.folderId ?? null
+    saveFolderSourceTabId.value = tab.id
+    saveFolderDialogVisible.value = true
   } else {
     await doUpdateApi()
   }
@@ -1563,33 +1571,39 @@ const saveApiChanges = async () => {
 // 确认选择目录后创建接口
 const confirmSaveFolder = async () => {
   if (!saveFolderDialogVisible.value) return
-  await doCreateApi()
-  saveFolderDialogVisible.value = false
+  const tab = openTabs.value.find(tab => tab.id === saveFolderSourceTabId.value)
+  if (!tab) {
+    ElMessage.warning('待保存接口已关闭，请重新打开后保存')
+    return
+  }
+  if (await doCreateApi(tab, selectedSaveFolderId.value)) saveFolderDialogVisible.value = false
 }
 
 // 执行创建接口
-const doCreateApi = async () => {
-  const tab = activeTab.value
-  if (disposed || savingApi.value || !tab?.isNew) return
+const doCreateApi = async (tab, folderId = tab?.folderId) => {
+  if (disposed || savingApi.value || !tab?.isNew) return false
+  if (!tab.editableApi.name?.trim()) {
+    ElMessage.warning('请输入接口名称')
+    return false
+  }
+  const savedEditable = cloneApiValue(tab.editableApi)
+  const originalFolderId = tab.folderId
+  const savedFolderId = folderId ?? null
+  const savedResponse = tab.unsavedResponse
   savingApi.value = true
   try {
     const newApiData = {
-      name: tab.editableApi.name,
-      description: tab.editableApi.description,
-      method: tab.editableApi.method,
-      path: tab.editableApi.path || '',
-      base_url: tab.editableApi.base_url || '',
-      headers: tab.editableApi.headers,
-      params: tab.editableApi.params,
-      body: tab.editableApi.body,
-      body_type: tab.editableApi.body_type,
-      prefix_url_id: tab.editableApi.prefix_url_id || null,
-      status: tab.editableApi.status,
+      ...apiCaseRequest(savedEditable),
+      name: savedEditable.name,
+      description: savedEditable.description,
+      status: savedEditable.status,
+      ...(savedResponse != null ? { response_example: cloneApiValue(savedResponse.body) } : {}),
       category: '',
-      folder_id: selectedSaveFolderId.value
+      folder_id: savedFolderId
     }
     
     const res = await createApi(projectId.value, newApiData)
+    if (!res.data?.id) throw new Error('未获取到已保存的接口 ID')
     ElMessage.success('保存成功')
     
     // 更新 tab 状态：从新建变为已有
@@ -1598,6 +1612,12 @@ const doCreateApi = async () => {
     tab.apiId = tab.rawId
     tab.name = tab.editableApi.name
     tab.method = tab.editableApi.method
+    tab.apiData = { ...newApiData, ...res.data, type: 'api', raw_id: tab.rawId }
+    if (tab.folderId === originalFolderId) tab.folderId = savedFolderId
+    if (tab.unsavedResponse === savedResponse) tab.unsavedResponse = null
+    tab._snapshot = savedEditable
+    tab._snapshotFolderId = savedFolderId
+    tab.modified = checkTabModified(tab)
     if (!disposed && activeTabId.value === tab.id) await syncResourceRoute(true)
     
     await loadTree()
@@ -1607,17 +1627,17 @@ const doCreateApi = async () => {
       const newNode = findNodeById(treeData.value, tab.rawId, tab.type)
       if (newNode) {
         tab.apiData = newNode
-        tab.folderId = newNode.folder_id
       }
     }
     
-    // 等 DOM 更新完成后再拍快照
+    // Only submitted values are saved; retain any edits made while creation was in flight.
     await nextTick()
-    tab._snapshot = JSON.parse(JSON.stringify(tab.editableApi))
-    tab._snapshotFolderId = tab.folderId
-    tab.modified = false
+    tab.modified = checkTabModified(tab)
+    return true
   } catch (error) {
     console.error('保存失败:', error)
+    ElMessage.error('保存接口失败，请重试')
+    return false
   } finally {
     savingApi.value = false
   }
@@ -1766,12 +1786,9 @@ const retryRouteResource = async () => {
 }
 
 const showSaveAsCase = () => {
+  if (savingApi.value || savingCase.value) return
   const tab = activeTab.value
-  if (tab?.type === 'api_case') return
-  if (!tab || tab.isNew || !tab.rawId) {
-    ElMessage.info('请先按 Ctrl/Cmd+S 保存接口，再保存为用例')
-    return
-  }
+  if (!tab || tab.type === 'api_case' || tab.isNew || !tab.rawId) return
   saveCaseSourceTabId.value = tab.id
   saveCaseName.value = `${tab.editableApi.name || '接口'}用例`.slice(0, 200)
   saveCaseNameError.value = ''
@@ -1780,23 +1797,23 @@ const showSaveAsCase = () => {
 }
 
 const confirmSaveAsCase = async () => {
-  if (savingCase.value) return
+  if (savingCase.value || savingApi.value) return
   const name = saveCaseName.value.trim()
   if (!name || name.length > 200) {
     saveCaseNameError.value = !name ? '请输入用例名称' : '用例名称不能超过 200 个字符'
     return
   }
   const tab = saveCaseSourceTab.value
-  if (tab?.type === 'api_case') return
-  if (!tab || tab.isNew) {
+  if (tab?.type === 'api_case' || tab?.isNew) return
+  if (!tab) {
     ElMessage.warning('源接口已关闭，请重新打开后保存为用例')
     return
   }
-  const sourceApiId = tab.rawId
   const payload = apiCasePayload(tab, name, saveCaseResponse.value)
   savingCase.value = true
   try {
-    const response = await createApiCase(projectId.value, sourceApiId, payload)
+    if (disposed || !openTabs.value.includes(tab)) return
+    const response = await createApiCase(projectId.value, tab.rawId, payload)
     const created = response.data
     saveCaseDialogVisible.value = false
     await loadTree()

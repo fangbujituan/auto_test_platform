@@ -63,6 +63,12 @@ export async function testApi(projectId, apiId, data, options = {}) {
   return testApiResource(`/projects/${projectId}/apis/${apiId}/test`, data, `api:${projectId}:${apiId}`, options)
 }
 
+// Debug a draft without creating an API; each tab owns its submission state.
+export function testApiDraft(projectId, data, options = {}) {
+  return testApiResource(`/projects/${projectId}/apis/test`, data,
+    `api-draft:${projectId}:${options.draftId || 'default'}`, options)
+}
+
 export const getApiCase = (projectId, apiId, caseId) => request({
   url: `/projects/${projectId}/apis/${apiId}/cases/${caseId}`, method: 'get'
 })

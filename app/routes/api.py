@@ -332,64 +332,123 @@ class ApiTestView(MethodView):
         Api.query.filter_by(
             id=api_id, project_id=project_id
         ).first_or_404()
-        data = request.get_json() or {}
-        capture_request = _request_snapshot_requested(data)
+        return _test_api_request(project_id, request.get_json() or {}, api_id=api_id)
 
-        try:
-            actor = host.require_project_access(project_id, execute=True)
-            if current_app.config.get("API_ENGINE_V2_ENABLED", False):
+
+@api_blp.route("/test")
+class ApiDraftTestView(MethodView):
+    """Debug the editor's current request without creating an API or case."""
+
+    @api_blp.response(200, MessageResponseSchema)
+    @api_blp.alt_response(500, schema=MessageResponseSchema, description="测试失败")
+    @login_required
+    @check_project_permission('read')
+    def post(self, project_id):
+        return _test_api_request(project_id, request.get_json() or {})
+
+
+def _validate_draft_environment(project_id, data):
+    # The legacy inline adapter reads prefixes directly, so scope them before
+    # either engine can resolve variables or send a request.
+    environment_id = data.get("environment_id")
+    if environment_id is not None:
+        if isinstance(environment_id, bool) or not isinstance(environment_id, int) or environment_id <= 0:
+            raise host.HostError("invalid_environment", "environment_id 必须为正整数", 422)
+        environment = db.session.get(Environment, environment_id)
+        if environment is None or environment.project_id != project_id:
+            raise host.HostError("forbidden_environment", "环境不属于当前项目", 403)
+    prefix_id = data.get("prefix_url_id")
+    if prefix_id is not None:
+        if isinstance(prefix_id, bool) or not isinstance(prefix_id, int) or prefix_id <= 0:
+            raise host.HostError("invalid_prefix", "prefix_url_id 必须为正整数", 422)
+        prefix = PrefixUrl.query.join(Environment).filter(
+            PrefixUrl.id == prefix_id, Environment.project_id == project_id).first()
+        if prefix is None or (environment_id is not None and prefix.environment_id != environment_id):
+            raise host.HostError("forbidden_prefix", "前置 URL 不属于当前项目或所选环境", 403)
+
+
+def _draft_request_payload(data):
+    # Whitelist the same fields as saved-API debugging; never trust source IDs.
+    payload = _extract_overrides(data)
+    payload["url"] = payload.pop("path", "") or "/"
+    payload["method"] = payload.get("method") or "GET"
+    return payload
+
+
+def _test_api_request(project_id, data, *, api_id=None):
+    """Share execution, response evidence and errors for saved and draft APIs."""
+    capture_request = _request_snapshot_requested(data)
+
+    try:
+        actor = host.require_project_access(project_id, execute=True)
+        draft = api_id is None
+        if draft:
+            _validate_draft_environment(project_id, data)
+            inline = _draft_request_payload(data)
+        if current_app.config.get("API_ENGINE_V2_ENABLED", False):
+            if draft:
+                from app.engine.api_engine.loaders.inline_request_loader import InlineRequestLoader
+                item = InlineRequestLoader().load_request(inline).to_dict()
+                item["step_id"] = "api-draft"
+                payload = {"schema_version": "2.0", "name": "api-draft", "mode": data.get("mode", "debug"),
+                           "requests": [item]}
+            else:
                 payload = host.payload_for_apis([api_id], project_id, mode=data.get("mode", "debug"),
                                                overrides={api_id: _extract_overrides(data)})
-                asynchronous = data.get("execution_version") == "2.0" and not capture_request
-                operation = host.submit if asynchronous else host.run_sync
-                record, created = operation(payload, project_id=project_id, actor_key=actor,
-                    environment_id=data.get("environment_id"), source={"type": "api", "id": api_id},
-                    idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or (None if asynchronous else uuid4().hex),
-                    **({"capture_request": True} if capture_request else {}))
-                if asynchronous or record.state in host.ACTIVE:
-                    result = record.to_dict(include_result=True)
-                    if capture_request:
-                        result.update(_request_snapshot_fields(getattr(record, "_request_snapshot", None)))
-                    return jsonify({"code": 0, "data": result}), 202 if record.state in host.ACTIVE else 200
-                return jsonify({"code": 0, "data": _managed_to_legacy_response(record, include_request_snapshot=capture_request)})
-            engine = get_api_engine()
+            asynchronous = data.get("execution_version") == "2.0" and not capture_request
+            operation = host.submit if asynchronous else host.run_sync
+            record, created = operation(payload, project_id=project_id, actor_key=actor,
+                environment_id=data.get("environment_id"),
+                source={"type": "api_draft"} if draft else {"type": "api", "id": api_id},
+                idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or (None if asynchronous else uuid4().hex),
+                **({"capture_request": True} if capture_request else {}))
+            if asynchronous or record.state in host.ACTIVE:
+                result = record.to_dict(include_result=True)
+                if capture_request:
+                    result.update(_request_snapshot_fields(getattr(record, "_request_snapshot", None)))
+                return jsonify({"code": 0, "data": result}), 202 if record.state in host.ACTIVE else 200
+            return jsonify({"code": 0, "data": _managed_to_legacy_response(record, include_request_snapshot=capture_request)})
+        engine = get_api_engine()
+        if draft:
+            step = engine.run_inline_request(payload=inline, project_id=project_id,
+                                             environment_id=data.get("environment_id"))
+        else:
             step = engine.run_single_api(
                 api_id=api_id,
                 project_id=project_id,
                 environment_id=data.get('environment_id'),
                 overrides=_extract_overrides(data),
             )
-            return jsonify({"code": 0, "data": _step_to_legacy_response(step, include_request_snapshot=capture_request)})
+        return jsonify({"code": 0, "data": _step_to_legacy_response(step, include_request_snapshot=capture_request)})
 
-        except host.HostError as exc:
-            errors = exc.details.get("errors", [])
-            if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
-                    and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
-                return _missing_api_target_response(errors[0], include_request_snapshot=capture_request)
-            raise
-        except LoaderError as exc:
-            return jsonify({"code": 1, "message": exc.message}), 404
-        except InvalidRequestSpecError as exc:
-            if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
-                return _missing_api_target_response(exc.details, include_request_snapshot=capture_request)
-            return jsonify({
-                "code": 1,
-                "message": f"接口配置非法: {exc.message}",
-                "details": exc.details,
-            }), 400
-        except ApiEngineError as exc:
-            return jsonify({
-                "code": 1,
-                "message": f"引擎异常: {exc.message}",
-                "details": exc.details,
-            }), 500
-        except Exception as e:
-            # 兜底：与老路由完全相同的错误格式
-            return jsonify({
-                "code": 1,
-                "message": f"测试失败: {str(e)}"
-            }), 500
-
+    except host.HostError as exc:
+        errors = exc.details.get("errors", [])
+        if (data.get("mode", "debug") == "debug" and exc.code == "invalid_spec"
+                and len(errors) == 1 and errors[0].get("code") == "missing_base_url"):
+            return _missing_api_target_response(errors[0], include_request_snapshot=capture_request)
+        raise
+    except LoaderError as exc:
+        return jsonify({"code": 1, "message": exc.message}), 404
+    except InvalidRequestSpecError as exc:
+        if data.get("mode", "debug") == "debug" and exc.details.get("code") == "missing_base_url":
+            return _missing_api_target_response(exc.details, include_request_snapshot=capture_request)
+        return jsonify({
+            "code": 1,
+            "message": f"接口配置非法: {exc.message}",
+            "details": exc.details,
+        }), 400
+    except ApiEngineError as exc:
+        return jsonify({
+            "code": 1,
+            "message": f"引擎异常: {exc.message}",
+            "details": exc.details,
+        }), 500
+    except Exception as e:
+        # 兜底：与老路由完全相同的错误格式
+        return jsonify({
+            "code": 1,
+            "message": f"测试失败: {str(e)}"
+        }), 500
 
 # ----------------------------------------------------------------------
 # 引擎结果 → 老前端响应结构的翻译层

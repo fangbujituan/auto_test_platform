@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const request = vi.hoisted(() => vi.fn())
 vi.mock('./request', () => ({ default: request }))
 import { submitManaged, waitForEngineResult } from './apiEngine'
-import { testApi, testApiCase } from './api'
+import { testApi, testApiCase, testApiDraft } from './api'
 import { authState } from '../stores/auth'
 
 function memoryStorage() {
@@ -153,6 +153,91 @@ describe('API engine submissions and queries', () => {
     expect(vi.getTimerCount()).toBe(0)
     expect(request).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
+  })
+})
+
+describe('unsaved API draft debug requests', () => {
+  const options = { includeRequestSnapshot: true, draftId: 'curl-draft' }
+  const storageKey = draftId => `api-engine-submission:1:api-draft:1:${draftId}`
+  const completedResponse = body => ({ code: 0, data: {
+    success: true, lifecycle: 'finished', response: { status_code: 200, body },
+    request_snapshot: { method: 'POST', url: 'https://example.test/orders', body,
+      body_bytes: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } },
+    request_snapshot_available: true,
+  } })
+
+  it.each([
+    { managed: false, body: false }, { managed: false, body: null },
+    { managed: true, body: false }, { managed: true, body: null },
+  ])('debugs a draft with a synchronous snapshot without creating an API (managed: $managed, body: $body)', async ({ managed, body }) => {
+    const data = { method: 'POST', base_url: 'https://example.test', path: '/orders',
+      body, body_type: 'json', environment_id: 3, execution_version: '2.0' }
+    const original = structuredClone(data)
+    const result = completedResponse(body)
+    request.mockResolvedValueOnce({ data: { host: { enabled: managed } } })
+    request.mockImplementationOnce(async config => {
+      if (managed) {
+        expect(JSON.parse(sessionStorage.getItem(storageKey(options.draftId))))
+          .toEqual({ idempotency_key: config.headers['Idempotency-Key'] })
+      } else {
+        expect(config).not.toHaveProperty('headers')
+        expect(sessionStorage.getItem(storageKey(options.draftId))).toBeNull()
+      }
+      return result
+    })
+
+    const response = await testApiDraft(1, data, options)
+
+    expect(response).toBe(result)
+    expect(response.data.response.body).toBe(body)
+    expect(response.data.request_snapshot.body).toBe(body)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls.filter(([config]) => config.method === 'post').map(([config]) => config.url))
+      .toEqual(['/projects/1/apis/test'])
+    expect(request.mock.calls[1][0]).toMatchObject({
+      url: '/projects/1/apis/test', method: 'post', timeout: 330_000,
+      data: { method: 'POST', base_url: 'https://example.test', path: '/orders',
+        body, body_type: 'json', environment_id: 3, include_request_snapshot: true },
+    })
+    expect(request.mock.calls[1][0].data).not.toHaveProperty('execution_version')
+    expect(data).toEqual(original)
+    expect(sessionStorage.getItem(storageKey(options.draftId))).toBeNull()
+  })
+
+  it('retains the same draft submission key after a network failure for a deliberate retry', async () => {
+    const data = { method: 'POST', base_url: 'https://example.test', path: '/orders', body: false }
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockRejectedValueOnce(new Error('draft connection lost'))
+    await expect(testApiDraft(1, data, options)).rejects.toThrow('draft connection lost')
+    const key = request.mock.calls[1][0].headers['Idempotency-Key']
+    expect(JSON.parse(sessionStorage.getItem(storageKey(options.draftId)))).toEqual({ idempotency_key: key })
+    expect(request).toHaveBeenCalledTimes(2)
+
+    const result = completedResponse(false)
+    request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+    request.mockResolvedValueOnce(result)
+    expect(await testApiDraft(1, data, options)).toBe(result)
+    expect(request.mock.calls[3][0].headers['Idempotency-Key']).toBe(key)
+    expect(request.mock.calls.filter(([config]) => config.method === 'post').map(([config]) => config.url))
+      .toEqual(['/projects/1/apis/test', '/projects/1/apis/test'])
+    expect(sessionStorage.getItem(storageKey(options.draftId))).toBeNull()
+  })
+
+  it('isolates pending submissions for separate draft tabs, including the default draft', async () => {
+    const keys = []
+    for (const draftId of [undefined, 'first-tab', 'second-tab']) {
+      request.mockResolvedValueOnce({ data: { host: { enabled: true } } })
+      request.mockRejectedValueOnce(new Error('lost response'))
+      await expect(testApiDraft(1, { method: 'POST', body: null }, { includeRequestSnapshot: true, draftId }))
+        .rejects.toThrow('lost response')
+      const key = request.mock.calls.at(-1)[0].headers['Idempotency-Key']
+      keys.push(key)
+      expect(JSON.parse(sessionStorage.getItem(storageKey(draftId || 'default'))).idempotency_key).toBe(key)
+    }
+    expect(new Set(keys).size).toBe(3)
+    expect(request.mock.calls.filter(([config]) => config.method === 'post').map(([config]) => config.url))
+      .toEqual(['/projects/1/apis/test', '/projects/1/apis/test', '/projects/1/apis/test'])
+    expect(sessionStorage.getItem('api-engine-submission:1:api:1:first-tab')).toBeNull()
   })
 })
 

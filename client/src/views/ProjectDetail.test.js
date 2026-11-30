@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   api: Object.fromEntries(['getApis', 'createApi', 'updateApi', 'deleteApi', 'getApiCategories', 'testApi',
-    'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase'].map(key => [key, vi.fn()])),
+    'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase', 'testApiDraft'].map(key => [key, vi.fn()])),
   folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
   message: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(),
@@ -31,13 +31,14 @@ vi.mock('../components/ApiTabs.vue', async () => {
 vi.mock('../components/ApiDetailPanel.vue', async () => {
   const { h } = await import('vue')
   return { default: {
-    props: ['editableApi', 'isCase', 'caseBreadcrumbs'], emits: ['save-as-case', 'send'],
+    props: ['editableApi', 'isCase', 'isNew', 'caseBreadcrumbs'], emits: ['save-as-case', 'send', 'save'],
     setup(props, { emit, expose }) {
       expose({ resetEditors: mocks.resetEditors })
       return () => h('section', { 'data-is-case': String(props.isCase) }, [
         props.isCase
           ? h('nav', { 'data-case-breadcrumb': '' }, [...(props.caseBreadcrumbs || []).map(crumb => crumb.name), props.editableApi.name].join(' > '))
-          : h('button', { 'data-save-as-case': '', onClick: () => emit('save-as-case') }, '保存为用例'),
+          : !props.isNew ? h('button', { 'data-save-as-case': '', onClick: () => emit('save-as-case') }, '保存为用例') : null,
+        props.isNew && !props.isCase ? h('button', { 'data-save-api': '', onClick: () => emit('save') }, '保存接口') : null,
         h('button', { 'data-send': '', onClick: () => emit('send') }, '发送'),
       ])
     },
@@ -117,9 +118,194 @@ beforeEach(() => {
   })
   mocks.api.updateApiCase.mockImplementation(async (_project, _api, id, payload) => ({ data: { ...savedCase(id, payload.request), id, name: payload.name } }))
   mocks.api.testApi.mockResolvedValue({ data: { response: { status_code: 200, body: false, headers: {}, size: 5 } } })
+  mocks.api.testApiDraft.mockResolvedValue({ data: { response: { status_code: 200, body: false, headers: {}, size: 5 } } })
   mocks.api.testApiCase.mockResolvedValue({ data: { response: { status_code: 200, body: null, headers: {}, size: 0 } } })
 })
 afterEach(() => { apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() }); vi.unstubAllGlobals() })
+
+describe('imported cURL draft actions', () => {
+  const imported = (body = { version: 'imported' }) => ({ name: '导入的请求', method: 'POST',
+    base_url: 'https://example.test', path: '/imported', headers: { 'X-Imported': 'yes' },
+    params: { source: 'curl' }, body, body_type: 'json' })
+  const noSavedResources = () => {
+    expect(mocks.api.createApi).not.toHaveBeenCalled()
+    expect(mocks.api.updateApi).not.toHaveBeenCalled()
+    expect(mocks.api.createApiCase).not.toHaveBeenCalled()
+    expect(mocks.api.testApi).not.toHaveBeenCalled()
+  }
+
+  beforeEach(() => {
+    mocks.api.createApi.mockImplementation(async (_project, payload) => {
+      const result = { ...structuredClone(payload), id: 10 }
+      const node = { ...result, type: 'api', id: 'api_10', raw_id: 10, children: [] }
+      const folder = tree.find(item => item.type === 'folder' && item.raw_id === result.folder_id)
+      if (folder) folder.children.push(node)
+      else tree.push(node)
+      return { data: result }
+    })
+  })
+
+  it.each([false, 0, '', null])('sends an imported body of %s without saving the draft', async body => {
+    const page = await mountPage()
+    await page.click('[data-node="folder_1"]')
+    page.state().handleCurlParsed(imported(body)); await settle()
+    const draft = page.state().activeTab
+    expect(page.container.querySelector('[data-save-api]')).not.toBeNull()
+    expect(page.container.querySelector('[data-save-as-case]')).toBeNull()
+    await page.click('[data-send]')
+    expect(mocks.api.testApiDraft).toHaveBeenCalledExactlyOnceWith(1,
+      expect.objectContaining({ body, method: 'POST', path: '/imported', headers: { 'X-Imported': 'yes' } }),
+      { includeRequestSnapshot: true, draftId: draft.draftId })
+    expect(draft).toMatchObject({ isNew: true, rawId: null, modified: true, folderId: 1,
+      editableApi: { body }, responseData: { statusCode: 200, body: false } })
+    expect(page.state().saveFolderDialogVisible).toBe(false)
+    expect(page.router.currentRoute.value.query.api_id).toBeUndefined()
+    noSavedResources()
+  })
+
+  it.each(['ctrlKey', 'metaKey'])('sends an unnamed draft with %s+Enter without requiring a saved API', async modifier => {
+    const page = await mountPage()
+    page.state().handleCurlParsed({ ...imported(), name: '' }); await settle()
+    const key = new KeyboardEvent('keydown', { key: 'Enter', [modifier]: true, cancelable: true })
+    window.dispatchEvent(key); await settle()
+    expect(key.defaultPrevented).toBe(true)
+    expect(mocks.api.testApiDraft).toHaveBeenCalledTimes(1)
+    expect(page.state().activeTab.isNew).toBe(true)
+    noSavedResources()
+  })
+
+  it('keeps the sent request and response bound to the original draft while editing and switching tabs', async () => {
+    const page = await mountPage()
+    page.state().handleCurlParsed(imported()); await settle()
+    const draft = page.state().activeTab, pending = deferred()
+    mocks.api.testApiDraft.mockReturnValueOnce(pending.promise)
+    const sending = page.state().sendRequest()
+    await page.state().sendRequest()
+    expect(mocks.api.testApiDraft).toHaveBeenCalledTimes(1)
+    draft.editableApi.body.version = 'edited-during-send'
+    await page.click('[data-node="api_1"]')
+    const other = page.state().activeTab
+    pending.resolve({ data: { response: { status_code: 200, body: { received: 'imported' } } } })
+    await sending; await settle()
+    expect(mocks.api.testApiDraft.mock.calls[0][1].body).toEqual({ version: 'imported' })
+    expect(draft).toMatchObject({ isNew: true, modified: true, editableApi: { body: { version: 'edited-during-send' } },
+      responseData: { body: { received: 'imported' } } })
+    expect(page.state().activeTab).toBe(other)
+    expect(other.responseData.body).toBeNull()
+    noSavedResources()
+  })
+
+  it('preserves a failed draft and retries debugging without creating resources', async () => {
+    const page = await mountPage()
+    page.state().handleCurlParsed(imported()); await settle()
+    const draft = page.state().activeTab
+    mocks.api.testApiDraft.mockRejectedValueOnce(new Error('连接失败'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await page.state().sendRequest(); await settle()
+      expect(draft).toMatchObject({ isNew: true, rawId: null, modified: true, editableApi: imported() })
+      expect(page.state().testingApi).toBe(false)
+      await page.state().sendRequest(); await settle()
+      expect(mocks.api.testApiDraft).toHaveBeenCalledTimes(2)
+      expect(mocks.api.testApiDraft.mock.calls[0][2].draftId).toBe(mocks.api.testApiDraft.mock.calls[1][2].draftId)
+      noSavedResources()
+    } finally { log.mockRestore() }
+  })
+
+  it('uses separate submission identities for each new draft', async () => {
+    const page = await mountPage()
+    for (let i = 0; i < 2; i++) {
+      page.state().handleCurlParsed(imported()); await settle()
+      await page.state().sendRequest()
+    }
+    const ids = mocks.api.testApiDraft.mock.calls.map(call => call[2].draftId)
+    expect(ids.every(Boolean)).toBe(true)
+    expect(new Set(ids).size).toBe(2)
+    noSavedResources()
+  })
+
+  it('hides Save as case and rejects programmatic attempts to create a case from a draft', async () => {
+    const page = await mountPage()
+    page.state().handleCurlParsed(imported()); await settle()
+    page.state().showSaveAsCase()
+    expect(page.state().saveCaseDialogVisible).toBe(false)
+    page.state().saveCaseSourceTabId = page.state().activeTab.id
+    page.state().saveCaseName = '不能从草稿创建'
+    await page.state().confirmSaveAsCase()
+    expect(page.container.querySelector('[data-save-as-case]')).toBeNull()
+    noSavedResources()
+  })
+
+  it.each([
+    ['button', null], ['button', 1], ['metaKey', null], ['metaKey', 1], ['ctrlKey', null], ['ctrlKey', 1],
+  ])('opens directory selection via %s with current folder %s and cancellation never saves', async (action, folderId) => {
+    const page = await mountPage()
+    if (folderId) await page.click('[data-node="folder_1"]')
+    page.state().handleCurlParsed(imported()); await settle()
+    if (action === 'button') await page.click('[data-save-api]')
+    else {
+      const key = new KeyboardEvent('keydown', { key: 's', [action]: true, cancelable: true })
+      window.dispatchEvent(key); await settle()
+      expect(key.defaultPrevented).toBe(true)
+    }
+    expect(page.state().saveFolderDialogVisible).toBe(true)
+    expect(page.state().selectedSaveFolderId).toBe(folderId)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true }))
+    await settle()
+    expect(page.state().saveFolderDialogVisible).toBe(true)
+    const cancel = [...page.container.querySelectorAll('[data-dialog="选择保存目录"] button')].find(button => button.textContent === '取消')
+    cancel.click(); await settle()
+    expect(page.state().saveFolderDialogVisible).toBe(false)
+    expect(page.state().activeTab.isNew).toBe(true)
+    noSavedResources()
+  })
+
+  it.each([false, 0, '', null])('persists a debug response body of %s only after confirming directory selection', async body => {
+    const page = await mountPage()
+    page.state().handleCurlParsed(imported()); await settle()
+    mocks.api.testApiDraft.mockResolvedValueOnce({ data: { response: { status_code: 200, body } } })
+    await page.click('[data-send]')
+    await page.click('[data-save-api]')
+    noSavedResources()
+    page.state().selectedSaveFolderId = 1
+    await page.state().confirmSaveFolder(); await settle()
+    expect(mocks.api.createApi).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ folder_id: 1, response_example: body }))
+    expect(page.state().activeTab).toMatchObject({ isNew: false, rawId: 10, modified: false, responseData: { body } })
+    expect(page.container.querySelector('[data-save-as-case]')).not.toBeNull()
+    expect(page.router.currentRoute.value.query.api_id).toBe('10')
+  })
+
+  it('keeps the directory dialog on save failure and preserves source edits during a retry', async () => {
+    const page = await mountPage()
+    page.state().handleCurlParsed(imported()); await settle()
+    const draft = page.state().activeTab
+    await page.click('[data-save-api]')
+    page.state().selectedSaveFolderId = 1
+    mocks.api.createApi.mockRejectedValueOnce(new Error('保存失败'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await page.state().confirmSaveFolder(); await settle()
+      expect(page.state().saveFolderDialogVisible).toBe(true)
+      expect(draft.isNew).toBe(true)
+      const pending = deferred(), create = mocks.api.createApi.getMockImplementation()
+      mocks.api.createApi.mockImplementationOnce((...args) => pending.promise.then(() => create(...args)))
+      const saving = page.state().confirmSaveFolder()
+      await page.state().confirmSaveFolder()
+      expect(mocks.api.createApi).toHaveBeenCalledTimes(2)
+      draft.editableApi.body.version = 'edited-during-save'
+      await page.click('[data-node="api_1"]')
+      const other = page.state().activeTab
+      pending.resolve(); await saving; await settle()
+      expect(page.state().saveFolderDialogVisible).toBe(false)
+      expect(draft).toMatchObject({ isNew: false, folderId: 1, rawId: 10, modified: true })
+      expect(draft._snapshot.body).toEqual({ version: 'imported' })
+      expect(draft.editableApi.body).toEqual({ version: 'edited-during-save' })
+      expect(page.state().activeTab).toBe(other)
+      expect(mocks.api.testApi).not.toHaveBeenCalled()
+      expect(mocks.api.createApiCase).not.toHaveBeenCalled()
+    } finally { log.mockRestore() }
+  })
+})
 
 describe('saving the latest response with the page save shortcut', () => {
   function installResponseStorage() {
@@ -373,6 +559,8 @@ describe('shareable API resource URLs', () => {
       return { data: { ...payload, id: 3 } }
     })
     await page.state().saveApiChanges()
+    expect(page.state().saveFolderDialogVisible).toBe(true)
+    await page.state().confirmSaveFolder()
     await vi.waitFor(() => expect(page.router.currentRoute.value.query).toEqual({ projectName: 'testProject', api_id: '3' }))
     expect(page.state().activeTab).toMatchObject({ id: draftId, rawId: 3, isNew: false })
   })
@@ -593,13 +781,9 @@ describe('saving API request variants as independent cases', () => {
     expect(page.state().activeTab.type).toBe('api')
   })
 
-  it('blocks saving from existing cases or unsaved API sources', async () => {
+  it('blocks saving another case from an existing case', async () => {
     tree[0].children[0].children.push(savedCase(9))
     const page = await mountPage()
-    page.state().openNewTab()
-    page.state().showSaveAsCase()
-    expect(page.state().saveCaseDialogVisible).toBe(false)
-    expect(mocks.message.info).toHaveBeenCalledWith('请先按 Ctrl/Cmd+S 保存接口，再保存为用例')
     await page.click('[data-node="api_case_9"]')
     expect(page.container.querySelector('[data-save-as-case]')).toBeNull()
     page.state().showSaveAsCase()
