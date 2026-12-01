@@ -175,6 +175,7 @@ class StepResult:
     attempts: list[dict] = field(default_factory=list)
     reason: str | None = None
     recovered: bool = False
+    scripts: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         value = {
@@ -195,7 +196,7 @@ class StepResult:
             "warnings": list(self.warnings),
         }
         for key in ("status", "instance_id", "step_id", "data_row_id", "iteration_index",
-                    "target_id", "role", "attempts", "reason", "recovered"):
+                    "target_id", "role", "attempts", "reason", "recovered", "scripts"):
             value[key] = getattr(self, key)
         redactor = getattr(self, "_redactor", None)
         return redactor.sanitize(value) if redactor else value

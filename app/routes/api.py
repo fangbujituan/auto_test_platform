@@ -75,6 +75,8 @@ class ApisView(MethodView):
     def post(self, project_id):
         """创建新的API接口。"""
         data = request.get_json()
+        from app.services.api_script_config import validate_execution_config
+        validate_execution_config(data)
         validate_project_reference(ApiFolder, data.get("folder_id"), project_id)
         validate_project_reference(PrefixUrl, data.get("prefix_url_id"), project_id,
                                    parent_model=Environment, parent_key="environment_id")
@@ -98,6 +100,8 @@ class ApisView(MethodView):
                 category=data.get("category"),
                 tags=data.get("tags", []),
                 # api_engine 引擎能力字段（Phase 2 新增）
+                pre_script=data.get("pre_script") or None,
+                post_script=data.get("post_script") or None,
                 assertions=data.get("assertions") or None,
                 extracts=data.get("extracts") or None,
                 timeout=data.get("timeout"),
@@ -144,6 +148,8 @@ class ApiDetailView(MethodView):
             id=api_id, project_id=project_id
         ).first_or_404()
         data = request.get_json()
+        from app.services.api_script_config import validate_execution_config
+        validate_execution_config(data)
         validate_project_reference(ApiFolder, data.get("folder_id"), project_id)
         validate_project_reference(PrefixUrl, data.get("prefix_url_id"), project_id,
                                    parent_model=Environment, parent_key="environment_id")
@@ -154,7 +160,7 @@ class ApiDetailView(MethodView):
                 "base_url", "headers", "params", "body", "body_type",
                 "response_example", "prefix_url_id", "status", "category", "tags",
                 # api_engine 引擎能力字段（Phase 2 新增）
-                "assertions", "extracts", "timeout",
+                "assertions", "extracts", "timeout", "pre_script", "post_script",
             ]:
                 if field in data:
                     setattr(api, field, data[field])
@@ -457,7 +463,7 @@ def _test_api_request(project_id, data, *, api_id=None):
 # 前端"调试时临时改 X"的字段白名单，转成 ApiModelLoader.overrides 的 key
 _OVERRIDE_FIELDS = (
     "method", "path", "base_url", "headers", "params", "body", "body_type",
-    "timeout", "prefix_url_id", "name", "assertions", "extracts",
+    "timeout", "prefix_url_id", "name", "assertions", "extracts", "pre_script", "post_script",
 )
 
 
@@ -526,7 +532,7 @@ def _step_to_legacy_response(step: StepResult, *, include_request_snapshot=False
         error_payload = {"type": snapshot["error_type"], "message": snapshot["error"]}
 
     legacy = {
-        "success": snapshot["error"] is None,
+        "success": snapshot["response"] is not None and snapshot["error"] is None,
         "request": request_payload,
         "response": response_payload,
         "error": error_payload,
@@ -534,6 +540,8 @@ def _step_to_legacy_response(step: StepResult, *, include_request_snapshot=False
         "timestamp": step.started_at.strftime("%Y-%m-%d %H:%M:%S"),
         # === 新引擎能力字段（前端可选消费）===
         "passed": step.passed,
+        "scripts": snapshot["scripts"],
+        "verdict": step.status,
         "assertions": snapshot["assertions"],
         "extracts": snapshot["extracts"],
         "warnings": snapshot["warnings"],
@@ -551,7 +559,7 @@ def _managed_to_legacy_response(record, *, include_request_snapshot=False):
             "response": step.get("response"), "error": {"type": step.get("error_type"), "message": step.get("error")} if step.get("error") else None,
             "duration": step.get("duration"), "timestamp": step.get("started_at"),
             "passed": step.get("status") == "passed", "assertions": step.get("assertions", []),
-            "extracts": step.get("extracts", []), "run_id": record.run_id,
+            "extracts": step.get("extracts", []), "scripts": step.get("scripts", []), "run_id": record.run_id,
             "lifecycle": result.get("lifecycle"), "verdict": result.get("verdict"),
             "report_status": result.get("report_status"), "gate": result.get("gate"),
             "effective_mode": record.effective_mode}

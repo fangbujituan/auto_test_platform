@@ -100,6 +100,7 @@ class ApiEngine:
         from .assertions.base import AssertionRegistry
         from .extractors.base import ExtractorRegistry
         return {"schema_version": "2.0", "engine_version": "2.0.0",
+                "scripts": {"language": "python", "runtime": "bounded-ast-v1", "phases": ["pre", "post"], "imports": False},
                 "modes": ["debug", "verify"],
                 "operations": ["capabilities", "validate", "preview", "run", "run_file"],
                 "assertions": AssertionRegistry.describe(), "extractors": ExtractorRegistry.describe(),
@@ -518,7 +519,10 @@ class ApiEngine:
                     base = resolve_prefix_url(environment_id=collection.environment_id, module=request.module,
                                               service=request.service, base_url="")
             collection.requests[i] = replace(request, base_url=base or None)
+        from flask import current_app
+        from app.config.api_scripts import script_limits
         ctx = ExecutionContext(project_id=collection.project_id, environment_id=collection.environment_id,
+            policy={"script_limits": script_limits(current_app.config)},
             initial_variables=collection.initial_variables, project_variables=variables,
             global_headers=merge_global_params(project_id=collection.project_id, headers={}))
         return self.run(collection, context=ctx, reporters=extra_reporters)

@@ -111,9 +111,9 @@ def create(client, headers, **changes):
 def test_create_inherits_and_overrides_without_changing_api(app):
     client, headers = client_for(app)
     value = create(client, headers, request={'body': {'quantity': 2}, 'method': 'POST',
-                                           'assertions': [{'type': 'status_code', 'config': {'expected': 999}}]})
+                                           'assertions': [{'type': 'status_code', 'config': {'expected': 204}}]})
     assert value['name'] == 'Quantity 2'
-    assert value['request_overrides'] == {'body': {'quantity': 2}}
+    assert value['request_overrides'] == {'body': {'quantity': 2}, 'assertions': [{'type': 'status_code', 'config': {'expected': 204}}], 'pre_script': {}, 'post_script': {}}
     assert value['request']['headers'] == {'X-Version': '1'}
     with app.app_context():
         api = db.session.get(Api, 1)
@@ -127,7 +127,7 @@ def test_create_inherits_and_overrides_without_changing_api(app):
         assert spec.headers == {'X-Version': '2'}
         assert spec.timeout == 42
         assert spec.case_id == value['id'] and spec.api_id is None
-        assert [rule.config for rule in spec.assertions] == [{'expected': 202}]
+        assert [rule.config for rule in spec.assertions] == [{'expected': 204}]
         assert db.session.get(Case, value['id']).expected_response is None
         payload = host.payload_for_cases([db.session.get(Case, value['id'])])
         assert payload['requests'][0]['timeout'] == 42
@@ -216,7 +216,7 @@ def test_repeated_case_response_saves_replace_same_row_without_creating_history(
         assert response_storage_counts(app) == counts
 
     assert client.get(api_path).json['data']['response_example'] == {'api': 'unchanged'}
-    assert client.get(path).json['data']['request_overrides'] == {'body': {'quantity': 2}}
+    assert client.get(path).json['data']['request_overrides'] == case['request_overrides']
 
 
 @pytest.mark.parametrize('data', [{'save_response': True}, {'save_response': True, 'response': None},
@@ -234,7 +234,7 @@ def test_update_changes_only_case_and_can_resume_inheritance(app):
         'name': 'Case edited', 'description': 'local description', 'status': 0,
         'request': {'body': {'quantity': 1}, 'headers': {'Only': 'local'}}}, headers=headers)
     assert updated.status_code == 200
-    assert updated.json['data']['request_overrides'] == {'headers': {'Only': 'local'}}
+    assert updated.json['data']['request_overrides'] == {**{k: v for k, v in value['request_overrides'].items() if k != 'body'}, 'headers': {'Only': 'local'}}
     assert updated.json['data']['status'] == 0
     with app.app_context():
         api = db.session.get(Api, 1)
@@ -301,7 +301,8 @@ def test_managed_execution_keeps_case_identity_and_temporary_edits(app, monkeypa
     step = captured['payload']['requests'][0]
     assert step['case_id'] == value['id'] and step['api_id'] is None
     assert step['body'] == {'quantity': 7}
-    assert step['assertions'][0]['config'] == {'expected': 201}
+    assert step['assertions'] == []
+    assert client.get(f"{BASE}/{value['id']}").json['data']['request']['assertions'][0]['config'] == {'expected': 201}
     assert captured['kwargs']['source'] == {'type': 'test_cases', 'id': value['id']}
     assert captured['kwargs']['idempotency_key'] == 'case-request-1'
     assert client.get(f"{BASE}/{value['id']}").json['data']['request']['body'] == {'quantity': 2}
@@ -358,7 +359,7 @@ def test_saving_tree_request_keeps_nondefault_source_configuration(app):
     request = {field: node[field] for field in ('method', 'path', 'base_url', 'headers', 'params', 'body',
                                               'body_type', 'prefix_url_id', 'timeout', 'extracts', 'assertions')}
     case = create(client, headers, request=request)
-    assert case['request_overrides'] == {}
+    assert case['request_overrides'] == {'assertions': request['assertions'], 'pre_script': {}, 'post_script': {}}
     with app.app_context():
         spec = TestCaseLoader().load_request(case_id=case['id'])
         assert spec.timeout == 42 and spec.body == 0

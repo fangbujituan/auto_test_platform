@@ -40,6 +40,12 @@ class Config:
     FILE_TEMP_TTL_HOURS = int(os.getenv("FILE_TEMP_TTL_HOURS", "24"))
     FILE_TRASH_RETENTION_DAYS = int(os.getenv("FILE_TRASH_RETENTION_DAYS", "7"))
 
+    # Python script limits are defined once; environment overrides are loaded here.
+    from app.config.api_scripts import script_limits as _script_limits
+    for _key, _value in _script_limits(os.environ).items():
+        locals()["API_SCRIPT_" + _key.upper()] = _value
+    del _key, _value, _script_limits
+
     # Opt in only after readers and the additive API engine migration are ready.
     API_ENGINE_V2_ENABLED = os.getenv("API_ENGINE_V2_ENABLED", "false").lower() in {"1", "true", "yes"}
     API_ENGINE_STORAGE_KEY = os.getenv("API_ENGINE_STORAGE_KEY")

@@ -1379,6 +1379,14 @@ const deleteCurrentApi = () => {
   return tab.type === 'api_case' ? deleteApiCaseConfirm(data) : deleteApiConfirm(data)
 }
 
+const validateExecutionEditor = tab => {
+  if (tab?.editableApi?._executionConfigValid === false) {
+    ElMessage.warning('请先修正断言配置中的 JSON 格式错误')
+    return false
+  }
+  return true
+}
+
 const sendTabRequest = (tab, editableApi = tab.editableApi, environmentId = currentEnvId.value) => {
   const environment_id = environmentId || undefined
   const options = { includeRequestSnapshot: true }
@@ -1429,6 +1437,7 @@ const testApi = async () => {
 
 // 新增：发送请求（使用可编辑的数据）
 const sendRequest = async () => {
+  if (!validateExecutionEditor(activeTab.value)) return
   if (testingApi.value || (activeTab.value?.isNew && savingApi.value) || savingCase.value || saveCaseDialogVisible.value || saveFolderDialogVisible.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
@@ -1478,13 +1487,13 @@ const sendRequest = async () => {
         requestInfo,
         requestSnapshotUnavailable,
       }
-    } else if (res.data && res.data.error) {
+    } else if (res.data && (res.data.error || res.data.scripts?.length)) {
       // 请求发出但连接失败等错误
       tab.unsavedResponse = null
       tab.responseData = {
         responseSnapshot: null,
         statusCode: 0,
-        body: res.data.error.message || '请求失败',
+        body: res.data.error?.message || '前置检查未通过，请查看校验结果',
         headers: null,
         info: res.data,
         duration: (res.data.duration || 0) + 's',
@@ -1494,7 +1503,8 @@ const sendRequest = async () => {
         requestSnapshotUnavailable,
         error: res.data.error
       }
-      ElMessage.error(res.data.error.type + ': ' + res.data.error.message)
+      if (res.data.error) ElMessage.error(res.data.error.type + ': ' + res.data.error.message)
+      else ElMessage.warning('前置检查未通过，请查看校验结果')
     } else {
       throw new Error('响应数据格式错误')
     }
@@ -1581,6 +1591,7 @@ const confirmSaveFolder = async () => {
 
 // 执行创建接口
 const doCreateApi = async (tab, folderId = tab?.folderId) => {
+  if (!validateExecutionEditor(tab)) return false
   if (disposed || savingApi.value || !tab?.isNew) return false
   if (!tab.editableApi.name?.trim()) {
     ElMessage.warning('请输入接口名称')
@@ -1645,6 +1656,7 @@ const doCreateApi = async (tab, folderId = tab?.folderId) => {
 
 // 执行更新接口
 const doUpdateApi = async () => {
+  if (!validateExecutionEditor(activeTab.value)) return
   savingApi.value = true
   const tab = activeTab.value
   const savedEditable = cloneApiValue(tab.editableApi)
@@ -1652,6 +1664,7 @@ const doUpdateApi = async () => {
   const savedResponse = tab.unsavedResponse
   try {
     const updateData = {
+      ...apiCaseRequest(savedEditable),
       name: savedEditable.name,
       description: savedEditable.description,
       method: savedEditable.method,
@@ -1661,6 +1674,9 @@ const doUpdateApi = async () => {
       params: savedEditable.params,
       body: savedEditable.body,
       body_type: savedEditable.body_type,
+      assertions: savedEditable.assertions,
+      pre_script: savedEditable.pre_script,
+      post_script: savedEditable.post_script,
       ...(savedResponse != null ? { response_example: cloneApiValue(savedResponse.body) } : {}),
       prefix_url_id: savedEditable.prefix_url_id || null,
       status: savedEditable.status,
@@ -1809,6 +1825,7 @@ const confirmSaveAsCase = async () => {
     ElMessage.warning('源接口已关闭，请重新打开后保存为用例')
     return
   }
+  if (!validateExecutionEditor(tab)) return
   const payload = apiCasePayload(tab, name, saveCaseResponse.value)
   savingCase.value = true
   try {
@@ -1832,6 +1849,7 @@ const confirmSaveAsCase = async () => {
 }
 
 const doUpdateApiCase = async (tab) => {
+  if (!validateExecutionEditor(tab)) return
   const savedEditable = cloneApiValue(tab.editableApi)
   const savedResponse = tab.unsavedResponse
   const payload = {

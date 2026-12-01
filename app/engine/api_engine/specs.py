@@ -35,9 +35,10 @@ class AssertionRule:
     config: dict[str, Any] = field(default_factory=dict)
     name: str = ""  # 可选展示名，仅用于报告
     version: str | None = None  # None binds the installed version; explicit versions match exactly.
+    enabled: bool = True
 
     def to_dict(self) -> dict[str, Any]:
-        return {"type": self.type, "config": dict(self.config), "name": self.name, "version": self.version}
+        return {"type": self.type, "config": dict(self.config), "name": self.name, "version": self.version, "enabled": self.enabled}
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,9 @@ class RequestSpec:
     extracts: list[ExtractRule] = field(default_factory=list)
     assertions: list[AssertionRule] = field(default_factory=list)
 
+    pre_script: dict = field(default_factory=dict)
+    post_script: dict = field(default_factory=dict)
+
     # 路由匹配辅助字段（来自 apis 表，由 prefix_url 解析使用）
     api_id: int | None = None
     case_id: int | None = None  # 当 spec 来自 test_cases 表时填充（与 api_id 互斥）
@@ -138,7 +142,7 @@ class RequestSpec:
         }
         for key in ("step_id", "role", "depends_on", "body_provided", "verify_tls",
                     "allow_redirects", "proxies", "max_response_bytes", "retry", "auth",
-                    "poll", "action_statuses", "cleanup_on_cancel", "cleanup_when", "response_name"):
+                    "pre_script", "post_script", "poll", "action_statuses", "cleanup_on_cancel", "cleanup_when", "response_name"):
             value[key] = getattr(self, key)
         return value
 

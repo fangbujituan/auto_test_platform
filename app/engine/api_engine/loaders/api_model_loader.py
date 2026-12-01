@@ -192,6 +192,8 @@ class ApiModelLoader(BaseLoader):
             on_failure=on_failure,
             extracts=[self._coerce_extract(e) for e in (raw_extracts or [])],
             assertions=[self._coerce_assertion(a) for a in (raw_assertions or [])],
+            pre_script=overrides.get("pre_script", getattr(api, "pre_script", None) or {}),
+            post_script=overrides.get("post_script", getattr(api, "post_script", None) or {}),
             api_id=api.id,
             module=api.module,
             service=api.service,
@@ -231,6 +233,7 @@ class ApiModelLoader(BaseLoader):
             type=str(raw["type"]),
             config=dict(raw.get("config") or {}),
             name=str(raw.get("name") or ""),
+            enabled=raw.get("enabled", True),
         )
 
     @staticmethod

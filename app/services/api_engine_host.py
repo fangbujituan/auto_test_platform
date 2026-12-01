@@ -213,6 +213,8 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
                     urls.append(url if url.startswith(("http://", "https://")) else item.get("base_url"))
         policy["allowed_origins"] = sorted({origin for url in urls
             if (origin := _origin(VariableResolver().render_string(url, variables) if isinstance(url, str) else url))})
+    from app.config.api_scripts import script_limits
+    policy["script_limits"] = script_limits(current_app.config)
     policy.setdefault("credential_refs", [])
     policy.setdefault("allowed_plugins", ["status_code", "json_path", "text_contains", "response_time", "header",
                                            "json_subset", "diff", "json_schema", "response_compare", "regex"])

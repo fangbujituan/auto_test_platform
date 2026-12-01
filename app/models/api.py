@@ -41,6 +41,8 @@ class Api(BaseModel):
 
     # === api_engine 引擎能力字段（Phase 2 新增）===
     # 与 app/engine/api_engine/specs.py 的 AssertionRule / ExtractRule 一一对应
+    pre_script = db.Column(db.JSON, nullable=True, comment="Python 前置脚本")
+    post_script = db.Column(db.JSON, nullable=True, comment="Python 后置脚本")
     assertions = db.Column(db.JSON, nullable=True,
                            comment="断言规则数组：[{type, config, name?}]")
     extracts = db.Column(db.JSON, nullable=True,
@@ -73,6 +75,8 @@ class Api(BaseModel):
             "service": self.service,
             "prefix_url_id": self.prefix_url_id,
             # api_engine 字段：未配置时返回空数组 / None，前端不感知 NULL 与 [] 差异
+            "pre_script": self.pre_script or {},
+            "post_script": self.post_script or {},
             "assertions": self.assertions or [],
             "extracts": self.extracts or [],
             "timeout": self.timeout,

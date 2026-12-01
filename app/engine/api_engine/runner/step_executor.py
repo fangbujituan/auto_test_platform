@@ -8,11 +8,14 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 from ..contracts import check_target
+from .._utils import json_equal
 from ..results import StepResult, AssertionOutcome, ExtractOutcome
 from ..checks import validate_assertion, validate_extractor
 from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
 from ..http.custom import send_custom_transport, transport_state, apply_transport_state
 from ..http.headers import merge_headers
+from ..scripts import active_script, run_script, script_outputs
+from app.config.api_scripts import script_limits
 
 
 def _check(assertion, response, config, variables, responses, target_id):
@@ -47,9 +50,28 @@ class StepExecutor:
         result._redactor = ctx.redactor
         cleanup = spec.role == 'cleanup'
         pending = {}
+        working = ctx.fork()
+        working._extracted = deepcopy(ctx._extracted)
+        working.invalid_variables = set(ctx.invalid_variables)
+        produced = script_outputs(spec.pre_script, ctx.policy.get('script_limits')) | script_outputs(spec.post_script, ctx.policy.get('script_limits'))
         try:
             ctx.control.check(cleanup=cleanup)
-            rendered = ctx.render_request(spec)
+            prepared = replace(spec, headers=ctx.merge_global_params_into_headers(spec.headers))
+            if active_script(spec.pre_script):
+                output = self._script(spec.pre_script, 'pre', prepared, None, working, result, cleanup)
+                pending.update(output['variables'])
+                if output['error'] or any(not a.passed for a in result.assertions):
+                    result.status = 'error' if output['error'] else 'failed'
+                    return result
+                working.update_extracted(output['variables'])
+                changes = output['request']
+                allowed = {'headers', 'params', 'body'}
+                if set(changes) != allowed or not isinstance(changes['headers'], dict) or not isinstance(changes['params'], dict):
+                    raise ValueError('前置脚本仅允许修改请求 headers、params、body')
+                prepared = replace(spec, **changes, body_provided=True if not json_equal(changes['body'], spec.body) else spec.body_provided)
+                if ctx.redactor: ctx.redactor.collect(changes)
+            rendered = working.render_request(prepared)
+            ctx.warnings.extend(working.warnings)
             rendered = replace(rendered, url=ctx.resolve_full_url(rendered), base_url=None,
                 headers=ctx.merge_global_params_into_headers(rendered.headers))
             check_target(rendered.url, ctx.policy)
@@ -130,9 +152,16 @@ class StepExecutor:
                     result.warnings.append(f'Optional extraction {rule.name} used default')
                 else:
                     result.warnings.append(f'Optional extraction {rule.name} missing')
-            variables = {**ctx.variables, **pending}
+            working.update_extracted(pending)
+            if active_script(spec.post_script):
+                output = self._script(spec.post_script, 'post', rendered, response, working, result, cleanup)
+                if not output['error']:
+                    pending.update(output['variables'])
+                    working.update_extracted(output['variables'])
+            variables = working.variables
             from ..variables.resolver import VariableResolver
             for rule in rendered.assertions:
+                if not rule.enabled: continue
                 try:
                     resolver = VariableResolver()
                     config = resolver.render_value(rule.config, variables)
@@ -141,6 +170,7 @@ class StepExecutor:
                     validate_assertion(rule, runtime=True, registry=ctx.assertions)
                     outcome = ctx.control.call(_check, ctx.assertions[rule.type], response, rule.config,
                                                variables, ctx.responses, ctx.target_id, cleanup=cleanup)
+                    if rule.name: outcome.name = rule.name
                     if getattr(outcome, 'error', None): result.error, result.error_type = outcome.error, 'PluginError'
                 except (RunCancelled, RunDeadlineExceeded, OwnershipLost):
                     raise
@@ -178,7 +208,13 @@ class StepExecutor:
         except Exception as exc:
             result.status, result.error, result.error_type = 'error', str(exc), type(exc).__name__
         finally:
+            for phase, script in (('pre', spec.pre_script), ('post', spec.post_script)):
+                if active_script(script) and not any(item['phase'] == phase for item in result.scripts):
+                    result.scripts.append({'phase': phase, 'status': 'skipped', 'logs': [],
+                        'error': None, 'reason': '前序阶段失败或没有响应'})
             if result.status != 'passed':
+                ctx.invalid_variables.update(produced)
+                for name in produced: ctx._extracted.pop(name, None)
                 ctx.invalid_variables.update(r.name for r in spec.extracts)
                 for rule in spec.extracts: ctx._extracted.pop(rule.name, None)
             result.finished_at = datetime.now()
@@ -186,6 +222,35 @@ class StepExecutor:
             result.passed = result.status == 'passed'
             result.recovered = len(result.attempts) > 1 and result.passed
         return result
+
+    def _script(self, script, phase, request, response, ctx, result, cleanup):
+        limits = ctx.policy.get('script_limits') or script_limits()
+        request_data = {key: deepcopy(getattr(request, key)) for key in ('headers', 'params', 'body')}
+        response_data = response.to_dict() if response else None
+        if response_data:
+            response_data.pop('body_bytes', None)
+            if isinstance(response_data.get('body_raw'), bytes):
+                response_data['body_raw'] = response_data['body_raw'].decode(response.encoding or 'utf-8', errors='replace')
+        try:
+            output = ctx.control.call(run_script, script, request_data, response_data, ctx.variables,
+                                      limits, timeout=limits['timeout'], cleanup=cleanup)
+        except (RunCancelled, OwnershipLost):
+            raise
+        except Exception as exc:
+            # A local script timeout must not hide a completed HTTP response or
+            # prevent independent checks, unless the entire run has expired.
+            ctx.control.check(cleanup=cleanup)
+            output = {'variables': {}, 'request': request_data, 'assertions': [], 'logs': [],
+                      'error': str(exc), 'duration_ms': 0}
+        if ctx.redactor:
+            ctx.redactor.collect(output['variables'])
+            ctx.redactor.collect(output['request'])
+        result.scripts.append({'phase': phase, 'status': 'error' if output['error'] else 'completed',
+            'logs': output['logs'], 'error': output['error'], 'duration_ms': output['duration_ms']})
+        result.assertions.extend(AssertionOutcome(**item) for item in output['assertions'])
+        if output['error']:
+            result.error, result.error_type = output['error'], 'PythonScriptError'
+        return output
 
     def _auth(self, rendered, ctx, *, cleanup):
         if not rendered.auth: return rendered

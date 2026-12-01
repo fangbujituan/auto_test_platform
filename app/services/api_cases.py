@@ -13,7 +13,7 @@ from app.utils.permission import validate_project_reference
 
 REQUEST_FIELDS = (
     "method", "path", "base_url", "headers", "params", "body", "body_type",
-    "prefix_url_id", "timeout", "extracts",
+    "prefix_url_id", "timeout", "extracts", "assertions", "pre_script", "post_script",
 )
 
 
@@ -22,6 +22,7 @@ def source_request(api):
         "method": api.method or "GET", "path": api.path or "", "base_url": api.base_url or "",
         "headers": api.headers or {}, "params": api.params or {}, "body": api.body,
         "body_type": api.body_type or "json", "prefix_url_id": api.prefix_url_id,
+        "pre_script": api.pre_script or {}, "post_script": api.post_script or {},
         "timeout": api.timeout, "extracts": api.extracts or [], "assertions": api.assertions or [],
     })
 
@@ -36,7 +37,7 @@ def source_api(case):
 def effective_request(case, api=None):
     api = api if api is not None else source_api(case)
     value = source_request(api)
-    # Assertions always follow the API, including when reading old/tampered overrides.
+    # Existing cases inherit omitted fields; new cases snapshot execution configuration.
     value.update({key: deepcopy(item) for key, item in (case.request_overrides or {}).items()
                   if key in REQUEST_FIELDS})
     return value
@@ -78,12 +79,13 @@ def _finite_json(value, field):
 def validate_request(value, project_id):
     if not isinstance(value, dict):
         raise HostError("invalid_case", "request 必须是 JSON 对象")
-    unknown = set(value) - {*REQUEST_FIELDS, "assertions"}
+    unknown = set(value) - set(REQUEST_FIELDS)
     if unknown:
         raise HostError("invalid_case", "request 包含不支持的字段", details={"fields": sorted(unknown)})
     _finite_json(value, "request")
     result = deepcopy(value)
-    result.pop("assertions", None)
+    from app.services.api_script_config import validate_execution_config
+    validate_execution_config(result)
     for key in ("method", "path", "base_url", "body_type"):
         if key in result:
             if result[key] is None and key == "base_url":
@@ -134,11 +136,13 @@ def save_case(api, data, case=None):
     overrides = {key: deepcopy(value) for key, value in (case.request_overrides or {}).items()
                  if key in REQUEST_FIELDS} if case is not None else {}
     for key, value in incoming.items():
-        if json_equal(value, baseline[key]):
+        if key not in ("assertions", "pre_script", "post_script") and json_equal(value, baseline[key]):
             overrides.pop(key, None)
         else:
             overrides[key] = value
     if case is None:
+        for key in ("assertions", "pre_script", "post_script"):
+            overrides[key] = deepcopy(incoming.get(key, baseline[key]))
         case = TestCase(api_id=api.id, project_id=api.project_id, status=1,
                         expected_status=None, expected_response=None)
         db.session.add(case)

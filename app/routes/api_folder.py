@@ -384,6 +384,8 @@ class FolderTreeView(MethodView):
             'body': api.body,
             'body_type': api.body_type or 'json',
             'response_example': api.response_example,
+            'pre_script': api.pre_script or {},
+            'post_script': api.post_script or {},
             'assertions': api.assertions or [],
             'extracts': api.extracts or [],
             'timeout': api.timeout,

@@ -724,7 +724,7 @@ describe('saving API request variants as independent cases', () => {
     expect(mocks.api.createApiCase).toHaveBeenCalledWith(1, 1, expect.objectContaining({ name: '空布尔请求',
       request: expect.objectContaining({ body: false, headers: { 'X-Variant': 'current' } }), save_response: true,
       response: expect.objectContaining({ status_code: 200, body: false }) }))
-    expect(mocks.api.createApiCase.mock.calls[0][2].request).not.toHaveProperty('assertions')
+    expect(mocks.api.createApiCase.mock.calls[0][2].request).toHaveProperty('assertions')
     expect(mocks.api.updateApi).not.toHaveBeenCalled()
     expect(page.state().activeTab).toMatchObject({ type: 'api_case', rawId: 2, apiId: 1 })
     expect(page.container.querySelector('[data-node="api_case_2"]')).not.toBeNull()
@@ -1012,4 +1012,16 @@ describe('saving API request variants as independent cases', () => {
       expect(page.state().activeTab.responseData.requestSnapshotUnavailable).toBe(true)
     } finally { log.mockRestore() }
   })
+})
+
+it('retains pre-script assertion failures even when no HTTP request was sent', async () => {
+  const page = await mountPage('/projects/1?api_id=1')
+  const result = { success: false, response: null, error: null, verdict: 'failed',
+    assertions: [{ type: 'python', name: '前置检查', passed: false, message: '断言失败' }],
+    scripts: [{ phase: 'pre', status: 'completed', logs: [] }] }
+  mocks.api.testApi.mockResolvedValue({ data: result })
+  await page.state().sendRequest(); await settle()
+  expect(page.state().activeTab.responseData.statusCode).toBe(0)
+  expect(page.state().activeTab.responseData.info.assertions[0].passed).toBe(false)
+  expect(page.state().activeTab.responseData.info.scripts[0].phase).toBe('pre')
 })

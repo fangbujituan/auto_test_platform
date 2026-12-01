@@ -188,3 +188,26 @@ def test_invalid_target_is_rejected_without_disguising_it_as_missing_base(execut
     assert response.json["code"] == 1
     assert response.json.get("data", {}).get("execution_status") != "not_executed"
     assert_no_execution(execution)
+
+
+def test_python_scripts_and_assertions_share_all_debug_paths(execution):
+    with execution.app.app_context():
+        api = db.session.get(Api, 140)
+        api.base_url = 'https://example.test'
+        db.session.commit()
+    response = post_request(execution, base_url='https://example.test',
+        pre_script={'code': 'ctx.request.headers["X-Prepared"] = "yes"\nctx.log("ready")'},
+        post_script={'code': 'ctx.assert_equal(ctx.response.json()["value"], False, "typed false")'},
+        assertions=[{'type': 'status_code', 'name': 'HTTP', 'config': {'expected': 200}}])
+    assert response.status_code in (200, 202), response.json
+    if execution.entry == 'managed-submit':
+        with execution.app.app_context():
+            claim = host.claim_next(response.json['data']['run_id'])
+            record = host.run_claimed(*claim)
+            result = record.result['steps'][0]
+    else:
+        result = response.json['data']
+    assert result['passed'] is True
+    assert len(result['scripts']) == 2
+    assert [a['name'] for a in result['assertions']] == ['typed false', 'HTTP']
+    assert execution.transport.sent[0].headers['X-Prepared'] == 'yes'

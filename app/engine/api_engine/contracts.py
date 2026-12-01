@@ -132,6 +132,7 @@ def check_target(url, policy):
 
 
 def validate(spec, context=None):
+    from .scripts import validate_script, script_outputs, active_script
     from .checks import validate_assertion, validate_extractor
     from .assertions.base import AssertionRegistry
     from .extractors.base import ExtractorRegistry
@@ -171,6 +172,13 @@ def validate(spec, context=None):
     warnings = []
     for i, req in enumerate(spec.requests):
         path = f'requests[{i}]'
+        for phase in ('pre_script', 'post_script'):
+            try: validate_script(getattr(req, phase), policy.get('script_limits'))
+            except ValueError as exc: fail(str(exc), path+'.'+phase)
+        pre_outputs = script_outputs(req.pre_script, policy.get('script_limits'))
+        post_outputs = script_outputs(req.post_script, policy.get('script_limits'))
+        known.update(pre_outputs)
+        dynamic_variables.update(pre_outputs)
         if not isinstance(req.url,str) or not req.url: fail('Expected URL string',path+'.url')
         if req.base_url is not None and not isinstance(req.base_url,str): fail('Expected base URL string',path+'.base_url')
         if req.method not in ('GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE','CONNECT'):
@@ -197,7 +205,7 @@ def validate(spec, context=None):
         finite(req.delay_ms, path+'.delay_ms', minimum=0)
         if not isinstance(req.depends_on, list) or any(d not in ids for d in req.depends_on): fail('Unknown/forward dependency', path+'.depends_on')
         if req.role in ('setup', 'cleanup') and not req.action_statuses: fail('Actions require explicit action_statuses', path)
-        if spec.mode == 'verify' and req.role in ('main', 'check') and not (req.assertions or req.poll): fail('verify requires explicit checks', path+'.assertions')
+        if spec.mode == 'verify' and req.role in ('main', 'check') and not (any(a.enabled for a in req.assertions) or req.poll or active_script(req.post_script)): fail('verify requires explicit checks', path+'.assertions')
         if req.retry:
             unknown(req.retry, {'max_attempts','statuses','backoff','idempotent','authorized','idempotency_key'},path+'.retry')
             finite(req.retry.get('max_attempts',1),path+'.retry.max_attempts',minimum=1,integer=True)
@@ -211,6 +219,8 @@ def validate(spec, context=None):
                 fail('Replay not authorized by host',path+'.retry')
         rule_names = set()
         for j, rule in enumerate(req.assertions):
+            if type(rule.enabled) is not bool: fail("enabled must be boolean", f"{path}.assertions[{j}]")
+            if not rule.enabled: continue
             try: validate_assertion(rule)
             except Exception as exc: fail(str(exc),f'{path}.assertions[{j}]')
             required = set(getattr(AssertionRegistry.get(rule.type),'required_capabilities',()))
@@ -239,8 +249,11 @@ def validate(spec, context=None):
             if rule.name in rule_names: fail('Duplicate extraction name', f'{path}.extracts[{j}]')
             rule_names.add(rule.name)
         request_values = req.to_dict()
+        request_values.pop('pre_script')
+        request_values.pop('post_script')
+        request_values['assertions'] = [a.to_dict() for a in req.assertions if a.enabled]
         checks_values = [request_values.pop('assertions'), request_values.pop('poll')]
-        missing = (variables_in(request_values) - known) | (variables_in(checks_values) - (known | rule_names))
+        missing = (variables_in(request_values) - known) | (variables_in(checks_values) - (known | rule_names | post_outputs))
         if missing:
             if not (spec.mode == 'debug' and spec.allow_missing_variables): fail('Missing variables: '+', '.join(sorted(missing)),path)
             warnings.append({'code':'missing_variables','field_path':path,'variables':sorted(missing)})
@@ -296,8 +309,8 @@ def validate(spec, context=None):
         response_name = req.response_name or req.step_id
         if response_name in responses: fail('Duplicate response name',path+'.response_name')
         responses.add(response_name)
-        known.update(rule_names)
-        dynamic_variables.update(rule_names)
+        known.update(rule_names | post_outputs)
+        dynamic_variables.update(rule_names | post_outputs)
     if spec.mode == 'verify' and not tests: fail('No required test checks', 'requests')
     return {'valid': True, 'errors': [], 'warnings': warnings, 'effective_mode': spec.mode,
             'schema_version': spec.schema_version, 'instance_count':len(expanded_rows)*len(spec.targets)*spec.iterations*len(spec.requests),

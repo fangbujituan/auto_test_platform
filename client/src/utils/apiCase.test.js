@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { apiCasePayload, apiCaseRequest, apiCaseRequestChanges, rebaseApiCaseAfterSave, findApiResource } from './apiCase'
 
 describe('API case request and response snapshots', () => {
-  it.each([false, 0, '', null])('preserves a %s request/response body and never copies assertions', body => {
+  it.each([false, 0, '', null])('preserves a %s request/response body and copies independent assertions', body => {
     const tab = { editableApi: { method: 'POST', body, headers: { 'X-Test': 'yes' }, assertions: [{ type: 'status_code' }] },
       responseData: { responseSnapshot: { status_code: 200, headers: {}, body } } }
     const payload = apiCasePayload(tab, '  边界用例  ', true)
     expect(payload.name).toBe('边界用例')
     expect(payload.request.body).toBe(body)
     expect(payload.response.body).toBe(body)
-    expect(payload.request).not.toHaveProperty('assertions')
+    expect(payload.request.assertions).toEqual(tab.editableApi.assertions)
+    expect(payload.request.assertions).not.toBe(tab.editableApi.assertions)
     payload.request.headers['X-Test'] = 'changed'
     expect(tab.editableApi.headers['X-Test']).toBe('yes')
   })
@@ -48,4 +49,13 @@ describe('API case request and response snapshots', () => {
     expect(rebased.snapshot).toMatchObject({ headers: { inherited: 'new' }, body: false, params: {} })
     expect(apiCaseRequestChanges(rebased.editable, rebased.snapshot)).toEqual({ body: 0, params: { page: 2 } })
   })
+})
+
+it('preserves scripts and assertions in request snapshots and change detection', () => {
+  const current = { pre_script: { language: 'python', code: 'ctx.log("ready")' },
+    post_script: { language: 'python', code: 'assert True' }, assertions: [] }
+  const snapshot = apiCaseRequest(current)
+  expect(snapshot.pre_script).toEqual(current.pre_script)
+  expect(snapshot.pre_script).not.toBe(current.pre_script)
+  expect(apiCaseRequestChanges({ ...current, post_script: {} }, current)).toEqual({ post_script: {} })
 })

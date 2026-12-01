@@ -29,7 +29,7 @@ export function legacyApiResponse(run) {
   return { success: !!step.response, request: step.request, response: step.response,
     error: step.error ? { type: step.error_type, message: step.error } : null,
     duration: step.duration, timestamp: step.started_at, passed: step.status === 'passed',
-    assertions: step.assertions || [], extracts: step.extracts || [], run_id: run.run_id,
+    scripts: step.scripts || [], assertions: step.assertions || [], extracts: step.extracts || [], run_id: run.run_id,
     lifecycle: result.lifecycle, verdict: result.verdict, report_status: result.report_status,
     gate: result.gate, effective_mode: run.effective_mode }
 }

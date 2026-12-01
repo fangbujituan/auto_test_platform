@@ -162,7 +162,7 @@
     </div>
 
     <!-- 请求参数 -->
-    <div class="api-params-section" :style="{ flexBasis: requestHeight + 'px', flexGrow: 0, flexShrink: 0 }">
+    <div class="api-params-section" :style="{ flexBasis: effectiveRequestHeight + 'px', flexGrow: 0, flexShrink: 0 }">
       <el-tabs v-model="activeRequestTab" class="request-tabs">
         <el-tab-pane label="Params" name="params">
           <key-value-editor ref="paramsEditorRef" v-model="editableApi.params" plain />
@@ -181,11 +181,14 @@
           <key-value-editor v-if="editableApi.body_type === 'form'" ref="bodyFormEditorRef" v-model="editableApi.body" plain />
           <json-editor v-else v-model="editableApi.body" placeholder='{"key": "value"}' plain />
         </el-tab-pane>
-        <el-tab-pane label="前置脚本" name="pre-script" disabled>
-          <el-empty description="功能开发中..." :image-size="60" />
+        <el-tab-pane label="前置脚本" name="pre-script">
+          <api-script-editor :model-value="editableApi.pre_script || {}" phase="pre" @update:model-value="editableApi.pre_script = $event" />
         </el-tab-pane>
-        <el-tab-pane label="后置脚本" name="post-script" disabled>
-          <el-empty description="功能开发中..." :image-size="60" />
+        <el-tab-pane label="后置脚本" name="post-script">
+          <api-script-editor :model-value="editableApi.post_script || {}" phase="post" @update:model-value="editableApi.post_script = $event" />
+        </el-tab-pane>
+        <el-tab-pane :label="`断言 (${(editableApi.assertions || []).filter(rule => rule.enabled !== false).length})`" name="assertions">
+          <api-assertions-editor :model-value="editableApi.assertions || []" :draft-state="editableApi._assertionDraftState" @update:draft-state="editableApi._assertionDraftState = $event" @update:model-value="editableApi.assertions = $event" @validity="editableApi._executionConfigValid = $event" />
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -222,6 +225,29 @@
               <pre class="json-view">{{ JSON.stringify(responseData.headers, null, 2) }}</pre>
             </div>
             <el-empty v-else description="暂无响应头数据" :image-size="80" />
+          </el-tab-pane>
+          <el-tab-pane label="校验结果" name="assertions">
+            <p class="execution-note">结果来自上次执行；修改配置后需重新发送。</p>
+            <p v-if="responseData.info">{{ assertionSummary }}</p>
+            <el-table v-if="responseData.info?.assertions?.length" :data="responseData.info.assertions" size="small">
+              <el-table-column prop="name" label="名称" min-width="130" />
+              <el-table-column prop="type" label="类型" width="110" />
+              <el-table-column label="结果" width="80"><template #default="{ row }"><el-tag :type="row.error ? 'warning' : row.passed ? 'success' : 'danger'">{{ row.error ? '错误' : row.passed ? '通过' : '失败' }}</el-tag></template></el-table-column>
+              <el-table-column label="期望值" min-width="120"><template #default="{ row }"><pre>{{ formatCheckValue(row.expected) }}</pre></template></el-table-column>
+              <el-table-column label="实际值" min-width="120"><template #default="{ row }"><pre>{{ formatCheckValue(row.actual) }}</pre></template></el-table-column>
+              <el-table-column prop="message" label="说明" min-width="160" />
+            </el-table>
+            <el-empty v-else description="尚无断言执行结果，不代表验证通过" :image-size="50" />
+          </el-tab-pane>
+          <el-tab-pane label="执行日志" name="scripts">
+            <div v-for="(script, index) in responseData.info?.scripts || []" :key="index" class="script-result">
+              <strong>{{ script.phase === 'pre' ? '前置脚本' : '后置脚本' }}</strong>
+              <span> · {{ ({ completed: '执行完成', error: '执行错误', skipped: '已跳过' })[script.status] }} · {{ script.duration_ms ?? 0 }} ms</span>
+              <pre v-for="(log, n) in script.logs" :key="n">第 {{ log.line }} 行：{{ log.message }}</pre>
+              <p v-if="script.error" class="script-error">{{ script.error }}</p>
+              <p v-if="script.reason">{{ script.reason }}</p>
+            </div>
+            <el-empty v-if="!responseData.info?.scripts?.length" description="暂无脚本执行记录" :image-size="50" />
           </el-tab-pane>
           <el-tab-pane label="Info" name="info">
             <div v-if="responseData.info || responseData.requestInfo || responseData.body" class="response-info">
@@ -277,6 +303,8 @@ import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent }
 import { FolderOpened, Clock, RefreshRight, ArrowRight, DocumentChecked } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'
 import JsonEditor from './JsonEditor.vue'
+import ApiScriptEditor from './ApiScriptEditor.vue'
+import ApiAssertionsEditor from './ApiAssertionsEditor.vue'
 import RequestCurlBlock from './RequestCurlBlock.vue'
 import { formatResponseBody } from '../utils/responseBody'
 import { buildRequestCurl } from '../utils/requestCurl'
@@ -309,6 +337,13 @@ const props = defineProps({
 
 defineEmits(['send', 'save', 'save-as-case', 'update:folderId'])
 
+const formatCheckValue = value => value === undefined ? '—' : JSON.stringify(value, null, 2)
+const assertionSummary = computed(() => {
+  const items = props.responseData.info?.assertions || []
+  const passed = items.filter(item => item.passed).length
+  const errors = items.filter(item => item.error).length
+  return `通过 ${passed} · 失败 ${items.length - passed - errors} · 错误 ${errors}`
+})
 const editingCaseName = ref(false)
 const caseNameInputRef = ref(null)
 const caseNameButtonRef = ref(null)
@@ -405,6 +440,7 @@ watch(activeResponseTab, (val) => setResponseTab(apiKey.value, val))
 
 // ── 可拖拽分割 ──
 const requestHeight = ref(280)
+const effectiveRequestHeight = computed(() => ['pre-script', 'post-script'].includes(activeRequestTab.value) ? Math.max(requestHeight.value, 420) : requestHeight.value)
 const MIN_REQUEST_HEIGHT = 120
 const MIN_RESPONSE_HEIGHT = 120
 let startY = 0
@@ -413,7 +449,7 @@ let startHeight = 0
 const onResizeStart = (e) => {
   e.preventDefault()
   startY = e.clientY
-  startHeight = requestHeight.value
+  startHeight = effectiveRequestHeight.value
   document.addEventListener('mousemove', onResizeMove)
   document.addEventListener('mouseup', onResizeEnd)
   document.body.style.cursor = 'row-resize'
@@ -1234,4 +1270,11 @@ defineExpose({ resetEditors })
   margin-left: 0;
 }
 
+</style>
+
+<style scoped>
+.execution-note { color: var(--el-text-color-secondary); font-size:12px; }
+.script-result { padding:12px; border-bottom:1px solid var(--el-border-color-lighter); font-size:12px; }
+.script-result pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.script-error { color:var(--el-color-danger); }
 </style>

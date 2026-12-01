@@ -3,10 +3,12 @@ export const cloneApiValue = value => value === undefined ? undefined : JSON.par
 const requestDefaults = {
   method: 'GET', base_url: '', path: '', headers: {}, params: {}, body: {},
   body_type: 'json', prefix_url_id: null, extracts: [], timeout: 30,
+  assertions: [], pre_script: {}, post_script: {},
 }
 
 // Copy every supported HTTP field, including values such as false, 0 and null.
 export function apiCaseRequest(value = {}) {
+  if (value._executionConfigValid === false) throw new Error('请先修正断言配置中的 JSON 格式错误')
   return Object.fromEntries(Object.entries(requestDefaults).map(([key, fallback]) =>
     [key, cloneApiValue(Object.prototype.hasOwnProperty.call(value, key) ? value[key] : fallback)]))
 }
