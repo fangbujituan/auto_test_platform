@@ -107,12 +107,31 @@ def _coerce_interval(value):
 
 def _enrich_task_case(tc):
     base = tc.to_dict()
+    kind = automation_plans.kind_of(tc)
+    if kind not in {'api', 'case', 'case_mgmt'}:
+        config = tc.config or {}
+        labels = {'http': 'HTTP 请求', 'group': '步骤分组', 'if': '条件判断', 'for': '次数循环',
+                  'foreach': '遍历循环', 'script': 'Python 脚本', 'database': '数据库操作', 'wait': '等待', 'scenario': '引用场景'}
+        ref = {'kind': kind, 'name': tc.name or labels.get(kind, '步骤')}
+        if kind == 'http':
+            spec = config.get('request', {})
+            ref.update(method=spec.get('method'), path=spec.get('url'),
+                       assertions=sum(rule.get('enabled', True) is not False for rule in spec.get('assertions', [])),
+                       pre_script=bool(spec.get('pre_script', {}).get('code')), post_script=bool(spec.get('post_script', {}).get('code')))
+        elif kind == 'scenario':
+            target = AutomationTask.query.filter_by(id=config.get('task_id'), project_id=tc.task.project_id,
+                                                   status=1, is_deleted=0).first()
+            ref.update(id=config.get('task_id'), missing=target is None)
+            if target is not None:
+                ref['name'] = tc.name or target.name
+        base['ref'] = ref
+        return base
     ref = {"kind": tc.ref_type, "id": getattr(tc, f"{tc.ref_type}_id", None)}
     from app.engine.api_engine.exceptions import LoaderError
     try:
         row = automation_plans.source(tc.ref_type, ref['id'], tc.task.project_id)
         spec = automation_plans.request_spec(tc.ref_type, row, tc.task.project_id)
-        ref.update(name=row.name, method=spec.method, path=spec.url,
+        ref.update(name=tc.name or row.name, method=spec.method, path=spec.url,
                    api_id=row.id if tc.ref_type == "api" else row.api_id,
                    assertions=sum(rule.enabled for rule in spec.assertions),
                    pre_script=bool(spec.pre_script and spec.pre_script.get('enabled', True)),
@@ -571,7 +590,8 @@ class AutomationCasesView(MethodView):
 
         data = _body()
         try:
-            created = automation_plans.import_steps(task, data.get("items"), data.get("append", True))
+            created = automation_plans.import_steps(task, data.get("items"), data.get("append", True),
+                                                    data.get('parent_id'), data.get('branch', 'children'))
             db.session.commit()
             return jsonify({"code": 0, "data": [_enrich_task_case(row) for row in created]})
         except Exception:
@@ -617,11 +637,13 @@ class AutomationCaseDetailView(MethodView):
         task = AutomationTask.query.filter_by(id=task_id, project_id=project_id, is_deleted=0).with_for_update().first_or_404()
         row = AutomationTaskCase.query.filter_by(task_id=task.id, id=case_row_id).first_or_404()
         data = _body()
-        if type(data.get('enabled')) is not bool:
-            raise automation_plans.invalid('enabled 必须为布尔值')
-        row.enabled = data['enabled']
-        db.session.commit()
-        return jsonify(code=0, data=_enrich_task_case(row))
+        try:
+            automation_plans.update_step(task, row, data)
+            db.session.commit()
+            return jsonify(code=0, data=_enrich_task_case(row))
+        except Exception:
+            db.session.rollback()
+            raise
 
     @automation_blp.response(200, MessageResponseSchema)
     @require_permission("automation:update")
@@ -641,7 +663,7 @@ class AutomationCaseDetailView(MethodView):
             return jsonify({"code": 1, "message": "关联记录不存在"}), 404
 
         try:
-            db.session.delete(tc)
+            automation_plans.delete_step(task, tc)
             db.session.commit()
             return jsonify({"code": 0, "message": "删除成功"})
         except Exception as e:

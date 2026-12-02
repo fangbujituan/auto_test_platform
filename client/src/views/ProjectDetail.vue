@@ -55,7 +55,12 @@
           </div>
         </div>
 
-        <div class="tree-container" v-loading="loading">
+        <div
+          class="tree-container"
+          v-loading="loading || savingFolderOrder"
+          :element-loading-text="savingFolderOrder ? '正在保存目录顺序' : ''"
+          :aria-busy="loading || savingFolderOrder"
+        >
           <el-tree
             ref="treeRef"
             :data="treeData"
@@ -64,11 +69,21 @@
             :expand-on-click-node="true"
             :highlight-current="true"
             :indent="16"
+            :draggable="!loading && !savingFolderOrder"
+            :allow-drag="allowFolderDrag"
+            :allow-drop="allowFolderDrop"
+            @node-drag-start="handleFolderDragStart"
+            @node-drag-end="handleFolderDragEnd"
+            @node-drop="handleFolderDrop"
             @node-click="handleNodeClick"
             @node-contextmenu="handleNodeContextMenu"
           >
             <template #default="{ node, data }">
-              <div class="tree-node">
+              <div
+                class="tree-node"
+                :class="{ 'is-sortable': isSortableFolder(data) }"
+                :title="isSortableFolder(data) ? '拖动可调整同级目录顺序' : undefined"
+              >
                 <div class="node-content">
                   <!-- 目录图标 -->
                   <el-icon v-if="data.type === 'folder'" class="node-icon folder-icon">
@@ -525,7 +540,7 @@ import {
   Warning,
   Rank
 } from '@element-plus/icons-vue'
-import { getFolderTree, createFolder, updateFolder, deleteFolder, initProjectFolders } from '../api/folder'
+import { getFolderTree, createFolder, updateFolder, reorderFolders, deleteFolder, initProjectFolders } from '../api/folder'
 import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest,
   getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase, testApiDraft } from '../api/api'
 import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
@@ -558,6 +573,10 @@ const {
 const loading = ref(false)
 const treeData = ref([])
 const treeRef = ref(null)
+const savingFolderOrder = ref(false)
+let folderDragSnapshot = null
+let treeLoadVersion = 0
+let treeReloadPending = false
 const treeProps = {
   children: 'children',
   label: 'name',
@@ -944,19 +963,28 @@ onUnmounted(() => {
 
 // 加载目录树
 const loadTree = async () => {
+  // A refresh begun while sorting must read the committed order, not the old one.
+  if (savingFolderOrder.value) {
+    treeReloadPending = true
+    return false
+  }
+  const version = ++treeLoadVersion
+  const requestedProject = projectId.value
+  const viewState = captureTreeViewState()
   loading.value = true
   try {
-    const res = await getFolderTree(projectId.value)
-    if (disposed) return false
+    const res = await getFolderTree(requestedProject)
+    if (disposed || version !== treeLoadVersion || requestedProject !== projectId.value) return false
     const initialLoad = !treeReady.value
     treeData.value = injectNodeKeys(res.data || [])
     treeReady.value = true
     await nextTick()
+    restoreTreeViewState(viewState)
     if (initialLoad && (route.query.api_id !== undefined || route.query.case_id !== undefined)) void restoreRouteResource()
     if (activeTab.value?.rawId) revealTreeResource(activeTab.value.rawId, activeTab.value.type)
     return true
   } catch (error) {
-    if (disposed) return false
+    if (disposed || version !== treeLoadVersion || requestedProject !== projectId.value) return false
     console.error('加载目录树失败:', error)
     ElMessage.error('加载目录树失败')
     if (!treeReady.value && (route.query.api_id !== undefined || route.query.case_id !== undefined)) {
@@ -965,7 +993,96 @@ const loadTree = async () => {
     }
     return false
   } finally {
-    loading.value = false
+    if (version === treeLoadVersion) loading.value = false
+  }
+}
+
+const captureTreeViewState = () => {
+  const expandedKeys = []
+  const visit = nodes => nodes.forEach(data => {
+    if (treeRef.value?.getNode(data._node_key)?.expanded) expandedKeys.push(data._node_key)
+    visit(data.children || [])
+  })
+  visit(treeData.value)
+  return { expandedKeys, currentKey: treeRef.value?.getCurrentKey?.() }
+}
+
+const restoreTreeViewState = ({ expandedKeys, currentKey }) => {
+  if (disposed) return
+  expandedKeys.forEach(key => treeRef.value?.getNode(key)?.expand())
+  if (currentKey && treeRef.value?.getNode(currentKey)) treeRef.value.setCurrentKey(currentKey)
+}
+
+const isSortableFolder = data => data?.type === 'folder' && !data.is_virtual && Number.isInteger(data.raw_id) && data.raw_id > 0
+const allowFolderDrag = node => !loading.value && !savingFolderOrder.value && isSortableFolder(node.data)
+const allowFolderDrop = (draggingNode, dropNode, type) => allowFolderDrag(draggingNode)
+  && isSortableFolder(dropNode.data)
+  && draggingNode.data.raw_id !== dropNode.data.raw_id
+  && (draggingNode.data.parent_id ?? null) === (dropNode.data.parent_id ?? null)
+  && ['prev', 'next'].includes(type)
+
+const handleFolderDragStart = node => {
+  if (!allowFolderDrag(node)) return
+  folderDragSnapshot = {
+    projectId: projectId.value,
+    tree: cloneApiValue(treeData.value),
+    view: captureTreeViewState(),
+  }
+}
+
+const handleFolderDragEnd = (_draggingNode, dropNode, type) => {
+  // Element Plus emits drag-end before node-drop and has already mutated the tree.
+  if (!dropNode || !['before', 'after'].includes(type)) folderDragSnapshot = null
+}
+
+const handleFolderDrop = async (draggingNode, dropNode, type) => {
+  const snapshot = folderDragSnapshot
+  folderDragSnapshot = null
+  if (!snapshot || savingFolderOrder.value || disposed || snapshot.projectId !== projectId.value) return
+
+  const parentId = draggingNode.data.parent_id ?? null
+  const previousSiblings = parentId === null ? snapshot.tree : findApiResource(snapshot.tree, parentId, 'folder')?.children || []
+  // The original dragging Node has been removed, so use the destination's parent.
+  const siblings = (dropNode.parent?.childNodes || []).map(node => node.data).filter(isSortableFolder)
+  const folderIds = siblings.map(node => node.raw_id)
+  const previousIds = previousSiblings.filter(isSortableFolder).map(node => node.raw_id)
+  if (!allowFolderDrop(draggingNode, dropNode, type === 'before' ? 'prev' : type === 'after' ? 'next' : type)
+      || folderIds.length !== previousIds.length || !previousIds.every(id => folderIds.includes(id))) {
+    treeData.value = snapshot.tree
+    await nextTick()
+    restoreTreeViewState(snapshot.view)
+    return
+  }
+
+  savingFolderOrder.value = true
+  ++treeLoadVersion
+  await nextTick()
+  restoreTreeViewState(snapshot.view)
+  try {
+    if (folderIds.every((id, index) => id === previousIds[index])) return
+    await reorderFolders(snapshot.projectId, { type: 'api', parent_id: parentId, folder_ids: folderIds })
+    if (disposed || snapshot.projectId !== projectId.value) return
+    siblings.forEach((folder, index) => { folder.sort_order = index })
+    ElMessage.success('目录顺序已保存')
+  } catch (error) {
+    if (disposed || snapshot.projectId !== projectId.value) return
+    const viewState = captureTreeViewState()
+    treeData.value = snapshot.tree
+    await nextTick()
+    restoreTreeViewState(viewState)
+    if (error.response?.status === 409) {
+      savingFolderOrder.value = false
+      const reloaded = await loadTree()
+      if (!disposed) ElMessage.warning(reloaded ? '目录已发生变化，已刷新，请重新排序' : '目录已发生变化，请刷新后重新排序')
+    } else {
+      ElMessage.error('目录排序保存失败，已恢复原顺序，请重试')
+    }
+  } finally {
+    savingFolderOrder.value = false
+    if (treeReloadPending && !disposed && snapshot.projectId === projectId.value) {
+      treeReloadPending = false
+      await loadTree()
+    }
   }
 }
 
@@ -1974,7 +2091,7 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
   cursor: col-resize;
   touch-action: none;
   user-select: none;
-  background: var(--el-bg-color);
+  background: transparent;
   outline: none;
 }
 
@@ -1984,15 +2101,9 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
   top: 0;
   bottom: 0;
   left: 3px;
-  width: 2px;
+  width: 1px;
   background: var(--el-border-color-light);
   transition: background-color 0.15s;
-}
-
-.directory-resizer:hover,
-.directory-resizer:focus-visible,
-.directory-resizer.is-resizing {
-  background: var(--el-color-primary-light-9);
 }
 
 .directory-resizer:hover::after,
@@ -2046,8 +2157,45 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
 
 .tree-container {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--el-border-color-darker) transparent;
+}
+
+/* Keep the scrollbar narrow even when the system expands overlay scrollbars on hover. */
+@supports selector(::-webkit-scrollbar) {
+  .tree-container {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .tree-container::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .tree-container::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .tree-container::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background-color: var(--el-border-color-darker);
+  }
+
+  .tree-container::-webkit-scrollbar-thumb:hover {
+    background-color: var(--el-text-color-placeholder);
+  }
+}
+
+.tree-node.is-sortable {
+  cursor: grab;
+}
+
+.tree-node.is-sortable:active {
+  cursor: grabbing;
 }
 
 .tree-node {

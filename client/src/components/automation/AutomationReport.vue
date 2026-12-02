@@ -20,10 +20,11 @@
     <el-collapse>
       <el-collapse-item v-for="(step, index) in pageSteps" :key="step.instance_id || index" :name="index">
         <template #title>
-          <span>{{ (page - 1) * 20 + index + 1 }}. {{ step.name || step.case_name }} · {{ step.status }} · 第 {{ (step.iteration_index ?? 0) + 1 }} 轮</span>
+          <span>{{ (page - 1) * 20 + index + 1 }}. {{ step.name || step.case_name }} · {{ stepTypes[step.step_type] || '请求' }} · {{ step.status }} · 第 {{ (step.iteration_index ?? 0) + 1 }} 轮</span>
         </template>
         <el-alert v-if="step.error || step.reason || step.error_message" :title="step.error || step.reason || step.error_message" type="warning" :closable="false" />
         <p>步骤 {{ step.step_id || '历史版本未采集' }} · 实例 {{ step.instance_id || '历史版本未采集' }}</p>
+        <p v-if="step.workflow_path?.length">编排路径：{{ step.workflow_path.join(' → ') }}</p>
         <a v-if="step.api_id && projectId" :href="`/projects/${projectId}?api_id=${step.api_id}${step.case_id ? '&case_id=' + step.case_id : ''}`" target="_blank" rel="noopener">查看来源当前配置 ↗</a>
         <el-tabs>
           <el-tab-pane lazy label="断言">
@@ -37,6 +38,9 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane lazy label="Python 脚本与日志"><ApiScriptResults :scripts="step.scripts || []" /></el-tab-pane>
+          <el-tab-pane v-if="step.step_type && step.step_type !== 'request'" lazy label="步骤输出">
+            <ResponseBodyViewer :text="json(step.output)" json label="步骤输出" />
+          </el-tab-pane>
           <el-tab-pane lazy v-for="entry in evidenceTabs" :key="entry.key" :label="entry.label">
             <ResponseBodyViewer :text="json(step[entry.key] ?? (entry.key === 'response' ? step.actual_response : null))" json :label="entry.label" />
           </el-tab-pane>
@@ -64,7 +68,8 @@ const loadSnapshot = async () => {
 const filteredSteps = computed(() => steps.value.filter(step => filter.value === '全部' || step.status === filter.value))
 const steps = computed(() => props.report?.result?.steps || props.report?.details || [])
 const pageSteps = computed(() => filteredSteps.value.slice((page.value - 1) * 20, page.value * 20))
-const disabledSteps = computed(() => (props.report?.source?.steps || []).filter(step => !step.enabled))
+const disabledSteps = computed(() => (props.report?.source?.steps || []).filter(step => step.enabled === false || step.effective_enabled === false))
+const stepTypes = { request: '请求', group: '分组', if: '条件分支', for: 'For 循环', foreach: 'ForEach 循环', script: '脚本', database: '数据库', wait: '等待', scenario: '引用场景' }
 const evidenceTabs = [{ key: 'request', label: '请求' }, { key: 'response', label: '响应' }, { key: 'extracts', label: '变量提取' }, { key: 'attempts', label: 'HTTP 尝试' }]
 const json = value => value == null ? '无记录' : JSON.stringify(value, null, 2)
 </script>

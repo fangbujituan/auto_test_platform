@@ -15,6 +15,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="validation">
       <el-alert :type="validation.valid ? 'success' : 'error'" :title="validation.valid ? '已保存配置检查通过（未发送请求）' : '执行前检查未通过'" :closable="false" />
+      <el-alert v-for="(warning, index) in validation.warnings || []" :key="`warning-${index}`" :title="warning.message || String(warning)" type="warning" :closable="false" />
       <p v-for="target in validation.targets || []" :key="target.step_id">{{ target.step_id }} · {{ target.method }} {{ target.base_url || '' }}{{ target.url }}</p>
       <ul><li v-for="(item, index) in validation.errors || []" :key="index">{{ item.field_path }}：{{ item.message }}</li></ul>
     </div>

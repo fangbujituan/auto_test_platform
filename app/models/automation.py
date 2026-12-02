@@ -113,6 +113,13 @@ class AutomationTaskCase(BaseModel):
     api_id = db.Column(db.Integer, db.ForeignKey("apis.id"), nullable=True, comment="直接关联的接口ID")
     enabled = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     sort_order = db.Column(db.Integer, default=0, comment="执行顺序")
+    # NULL preserves the meaning of legacy api_id/case_id association rows.
+    step_type = db.Column(db.String(20), nullable=True)
+    name = db.Column(db.String(200), nullable=True)
+    config = db.Column(db.JSON, nullable=True)
+    # The service validates task ownership, tree shape and cascade deletion.
+    parent_id = db.Column(db.Integer, nullable=True, index=True)
+    branch = db.Column(db.String(20), nullable=False, default="children", server_default="children")
 
     @property
     def ref_type(self) -> str:
@@ -123,7 +130,7 @@ class AutomationTaskCase(BaseModel):
             return "case"
         if self.api_id:
             return "api"
-        return "unknown"
+        return self.step_type or "unknown"
 
     def to_dict(self):
         """转换为字典。"""
@@ -134,6 +141,11 @@ class AutomationTaskCase(BaseModel):
             "case_mgmt_id": self.case_mgmt_id,
             "api_id": self.api_id,
             "ref_type": self.ref_type,
+            "step_type": self.step_type or self.ref_type,
+            "name": self.name,
+            "config": self.config or {},
+            "parent_id": self.parent_id,
+            "branch": self.branch or "children",
             "enabled": self.enabled,
             "sort_order": self.sort_order,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S"),

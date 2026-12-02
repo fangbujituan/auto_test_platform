@@ -7,10 +7,11 @@ API目录管理路由。
 from flask import request, jsonify
 from flask.views import MethodView
 from flask_smorest import Blueprint
-from sqlalchemy import and_, or_
+from sqlalchemy import func, or_
 from app.models.base import db
 from app.models.api_folder import ApiFolder
 from app.models.api import Api
+from app.models.project import Project
 from app.utils.permission import login_required, check_project_permission, validate_project_reference
 from app.schemas.common import MessageResponseSchema
 
@@ -49,6 +50,17 @@ def _folder_type_filter(query, folder_type):
             or_(ApiFolder.type == ApiFolder.TYPE_API, ApiFolder.type.is_(None))
         )
     return query.filter(ApiFolder.type == folder_type)
+
+
+def _folder_order():
+    """旧目录可能没有排序值；时间和 ID 保证同排序值时读取结果稳定。"""
+    return func.coalesce(ApiFolder.sort_order, 0), ApiFolder.created_at, ApiFolder.id
+
+
+def _lock_folder_project(project_id):
+    # 同项目的创建和排序共用一把数据库行锁，避免新增目录漏入排序列表。
+    # 再对目录使用 locking read，以便 MySQL REPEATABLE READ 读取最新顺序。
+    Project.query.filter_by(id=project_id).with_for_update().one()
 
 
 @folder_blp.route("/init")
@@ -168,7 +180,7 @@ class FoldersView(MethodView):
             project_id=project_id, parent_id=None
         )
         query = _folder_type_filter(query, folder_type)
-        root_folders = query.order_by(ApiFolder.sort_order).all()
+        root_folders = query.order_by(*_folder_order()).all()
 
         # to_dict 的 include_children 没有 type 过滤；这里直接收集子目录是同 type 的
         # 对于 type=api（老数据全是 api 类型），等价于现状
@@ -180,7 +192,7 @@ class FoldersView(MethodView):
             )
             children = _folder_type_filter(children, folder_type)
             node["children"] = [
-                _walk(c) for c in children.order_by(ApiFolder.sort_order).all()
+                _walk(c) for c in children.order_by(*_folder_order()).all()
             ]
             return node
 
@@ -214,12 +226,22 @@ class FoldersView(MethodView):
                 }), 400
 
         try:
+            sort_order = data.get("sort_order", 0)
+            if folder_type == ApiFolder.TYPE_API:
+                _lock_folder_project(project_id)
+                if "sort_order" not in data:
+                    siblings = _folder_type_filter(
+                        ApiFolder.query.filter_by(project_id=project_id, parent_id=parent_id),
+                        folder_type,
+                    ).with_for_update().all()
+                    sort_order = min((sibling.sort_order or 0 for sibling in siblings), default=0) - 1
+
             folder = ApiFolder(
                 name=data.get("name"),
                 description=data.get("description"),
                 project_id=project_id,
                 parent_id=parent_id,
-                sort_order=data.get("sort_order", 0),
+                sort_order=sort_order,
                 type=folder_type,
             )
 
@@ -238,6 +260,63 @@ class FoldersView(MethodView):
                 "code": 1,
                 "message": f"创建失败: {str(e)}"
             }), 500
+
+
+@folder_blp.route("/reorder")
+class FolderReorderView(MethodView):
+    """原子保存一个层级下的目录顺序。"""
+
+    @folder_blp.response(200, MessageResponseSchema)
+    @folder_blp.alt_response(400, schema=MessageResponseSchema, description="排序参数无效")
+    @folder_blp.alt_response(409, schema=MessageResponseSchema, description="目录列表已变化")
+    @folder_blp.alt_response(500, schema=MessageResponseSchema, description="排序保存失败")
+    @login_required
+    @check_project_permission('update')
+    def put(self, project_id):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"code": 1, "message": "排序参数必须为 JSON 对象"}), 400
+
+        folder_type = data.get("type", ApiFolder.TYPE_API)
+        if not isinstance(folder_type, str) or folder_type not in _VALID_FOLDER_TYPES:
+            return jsonify({"code": 1, "message": "目录类型无效"}), 400
+
+        parent_id = data.get("parent_id")
+        if parent_id is not None and (type(parent_id) is not int or parent_id <= 0):
+            return jsonify({"code": 1, "message": "父目录 ID 必须为正整数或 null"}), 400
+
+        folder_ids = data.get("folder_ids")
+        if (not isinstance(folder_ids, list) or not folder_ids
+                or any(type(folder_id) is not int or folder_id <= 0 for folder_id in folder_ids)
+                or len(set(folder_ids)) != len(folder_ids)):
+            return jsonify({"code": 1, "message": "目录 ID 列表必须为不重复的正整数"}), 400
+
+        try:
+            _lock_folder_project(project_id)
+            if parent_id is not None:
+                parent = _folder_type_filter(
+                    ApiFolder.query.filter_by(id=parent_id, project_id=project_id), folder_type,
+                ).with_for_update().first()
+                if parent is None:
+                    return jsonify({"code": 1, "message": "父目录不存在或类型不匹配"}), 400
+
+            siblings = _folder_type_filter(
+                ApiFolder.query.filter_by(project_id=project_id, parent_id=parent_id), folder_type,
+            ).with_for_update().all()
+            by_id = {folder.id: folder for folder in siblings}
+            if set(folder_ids) != set(by_id):
+                return jsonify({
+                    "code": 1, "message": "目录列表已变化，请刷新后重试；只能排序同项目、同类型的同级目录",
+                }), 409
+
+            # 所有范围校验完成后再写，避免无效请求保存部分顺序。
+            for position, folder_id in enumerate(folder_ids):
+                by_id[folder_id].sort_order = position
+            db.session.commit()
+            return jsonify({"code": 0, "message": "目录排序已保存"})
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({"code": 1, "message": f"目录排序保存失败: {str(e)}"}), 500
 
 
 @folder_blp.route("/tree")
@@ -293,9 +372,7 @@ class FolderTreeView(MethodView):
                 ),
                 ApiFolder.TYPE_API,
             )
-            child_folders = child_query.order_by(
-                ApiFolder.sort_order, ApiFolder.created_at
-            ).all()
+            child_folders = child_query.order_by(*_folder_order()).all()
 
             for child_folder in child_folders:
                 node['children'].append(build_tree_node(child_folder))
@@ -323,9 +400,7 @@ class FolderTreeView(MethodView):
                 ),
                 ApiFolder.TYPE_API,
             )
-            root_folders = root_query.order_by(
-                ApiFolder.sort_order, ApiFolder.created_at
-            ).all()
+            root_folders = root_query.order_by(*_folder_order()).all()
 
             tree = [build_tree_node(folder) for folder in root_folders]
 

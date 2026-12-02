@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="visible"
-    :title="kind === 'case' ? '导入接口用例' : '导入接口'"
+    :title="kind === 'case' ? '导入单接口用例' : '导入接口'"
     width="720px"
     append-to-body
     destroy-on-close

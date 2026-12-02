@@ -183,6 +183,16 @@ class SequenceRunner:
             chain_failed = False
             cleanup_control = None
             try:
+                if spec.workflow:
+                    from .workflow_runner import WorkflowRunner
+                    def record_workflow_step(step):
+                        result.steps.append(step)
+                        fire('on_step_completed', step)
+                        if required_failed: raise RequiredReportError('Required workflow evidence failed')
+                    flow = WorkflowRunner(spec, child, executor, result, record_workflow_step,
+                        initial_abort=abort or required_failed, unavailable=client is None)
+                    abort = flow.run() or abort
+                    continue
                 # Cleanup is delayed until all main/check work in this isolated chain has settled.
                 ordered = [(i,r) for i,r in enumerate(spec.requests) if r.role != 'cleanup'] + [(i,r) for i,r in enumerate(spec.requests) if r.role == 'cleanup']
                 for index, request in ordered:

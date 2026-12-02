@@ -202,6 +202,14 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
         urls = [row.url for row in selected]
         urls += [url for row in Api.query.filter_by(project_id=project_id).all() for url in (row.base_url, row.path)]
         urls += [row.url for row in TestCase.query.filter_by(project_id=project_id).all()]
+        from app.models.automation import AutomationTask, AutomationTaskCase
+        inline_steps = AutomationTaskCase.query.join(AutomationTask, AutomationTask.id == AutomationTaskCase.task_id).filter(
+            AutomationTask.project_id == project_id, AutomationTask.is_deleted == 0,
+            AutomationTaskCase.step_type == 'http').all()
+        for saved_step in inline_steps:
+            inline = (saved_step.config or {}).get('request', {})
+            if isinstance(inline, dict):
+                urls.extend([inline.get('url'), inline.get('base_url')])
         if draft_request:
             # Saved API debugging derives permitted origins from stored targets.
             # Draft debugging has no stored target: include only this request's
@@ -231,6 +239,24 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
             secrets.append(credential)
         else:
             secrets.extend(_secret_values(credential))
+    # Database connection configuration stays in the encrypted policy envelope.
+    # Drivers may include a URL or password in an exception; redact both forms.
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+    database_connections = policy.get("database_connections", {})
+    for connection in (database_connections.values() if isinstance(database_connections, dict) else []):
+        if not isinstance(connection, dict):
+            continue
+        url = connection.get("url")
+        if isinstance(url, str) and url:
+            secrets.append(url)
+            try:
+                password = make_url(url).password
+                if password:
+                    secrets.append(password)
+            except (TypeError, ValueError, ArgumentError):
+                pass  # Workflow preflight reports malformed connection config.
+        secrets.extend(_secret_values(connection))
     return {"payload": spec, "project_id": project_id, "environment_id": environment_id,
             "project_variables": variables, "policy": policy, "secrets": sorted(set(secrets))}
 
@@ -494,8 +520,20 @@ def _interrupted_result(record, lifecycle, reason):
         collection = load(envelope["payload"])
         existing = {step.get("instance_id"): step for step in steps}
         begun = {attempt.instance_id for attempt in attempts}
-        planned = []
-        for row in rows(collection):
+        planned = list(steps) if collection.workflow else []
+        if collection.workflow:
+            # Branches and loops expand at runtime. A flat reconstruction loses
+            # completed loop iterations and invents execution of untaken branches.
+            for identity in sorted(begun - set(existing)):
+                observed = [item.payload for item in attempts if item.instance_id == identity]
+                first = observed[0]
+                planned.append({
+                    "instance_id": identity, "step_id": first.get("step_id"),
+                    "name": first.get("name") or "未完成的请求步骤", "role": first.get("role", "main"),
+                    "step_index": len(planned), "status": "cancelled", "reason": reason,
+                    "response": None, "attempts": observed,
+                })
+        for row in ([] if collection.workflow else rows(collection)):
             for iteration in range(collection.iterations):
                 for target in collection.targets:
                     for index, step in enumerate(collection.requests):
@@ -510,7 +548,8 @@ def _interrupted_result(record, lifecycle, reason):
         steps = context_for(envelope, record.run_id).redactor.sanitize(planned)
     except (InvalidToken, ValueError, HostError, TypeError, InvalidRequestSpecError):
         pass  # Missing input cannot be invented; preserve every durable observation.
-    tests = [step for step in steps if step.get("role", "main") in ("main", "check")]
+    tests = [step for step in steps if step.get("role", "main") in ("main", "check")
+             and step.get("reason") not in ("condition_not_met", "disabled")]
     counts = {state: sum(step.get("status") == state for step in steps)
               for state in ("passed", "failed", "error", "skipped", "cancelled", "unverified")}
     test_counts = {f"test_{state}": sum(step.get("status") == state for step in tests) for state in counts}

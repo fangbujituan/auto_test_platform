@@ -35,6 +35,7 @@ class ExecutionContext:
         self.target_id = 'default'
         self.data_row_id = 'default'
         self.iteration_index = 0
+        self.workflow_path = []
         self.assertions = {}
         self.extractors = {}
 
@@ -56,6 +57,7 @@ class ExecutionContext:
         child.control, child.redactor = self.control, self.redactor
         child.assertions, child.extractors = self.assertions, self.extractors
         child.allow_missing_variables = self.allow_missing_variables
+        child.workflow_path = list(self.workflow_path)
         return child
 
     def render(self, value, *, string=False):

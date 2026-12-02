@@ -9,9 +9,21 @@ from __future__ import annotations
 
 import base64
 import json
+from hashlib import sha256
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
+
+
+def step_instance_id(step_id, row_id, iteration, target_id, workflow_path=()):
+    """Keep durable database keys bounded while retaining full paths as evidence."""
+    identity = '/'.join(quote(str(value), safe='') for value in (step_id, row_id, iteration, target_id))
+    if len(identity) > 180:
+        identity = identity[:140] + '~' + sha256(identity.encode()).hexdigest()[:24]
+    if workflow_path:
+        identity += '/flow-' + sha256(json.dumps(list(workflow_path), ensure_ascii=False).encode()).hexdigest()[:24]
+    return identity
 
 
 def _isoformat(dt: datetime | None) -> str | None:
@@ -176,6 +188,9 @@ class StepResult:
     reason: str | None = None
     recovered: bool = False
     scripts: list[dict] = field(default_factory=list)
+    step_type: str = "request"
+    workflow_path: list[str] = field(default_factory=list)
+    output: Any = None
 
     def to_dict(self) -> dict[str, Any]:
         value = {
@@ -196,7 +211,8 @@ class StepResult:
             "warnings": list(self.warnings),
         }
         for key in ("status", "instance_id", "step_id", "data_row_id", "iteration_index",
-                    "target_id", "role", "attempts", "reason", "recovered", "scripts"):
+                    "target_id", "role", "attempts", "reason", "recovered", "scripts",
+                    "step_type", "workflow_path", "output"):
             value[key] = getattr(self, key)
         redactor = getattr(self, "_redactor", None)
         return redactor.sanitize(value) if redactor else value
@@ -263,7 +279,8 @@ def aggregate(result: CollectionResult) -> CollectionResult:
     """One aggregation contract for every caller; evidence completion gates success."""
     states = ("passed", "failed", "error", "skipped", "unverified", "cancelled")
     counts = {state: sum(s.status == state for s in result.steps) for state in states}
-    tests = [s for s in result.steps if s.role in ("main", "check")]
+    excluded = {'condition_not_met', 'empty_loop'}
+    tests = [s for s in result.steps if s.role in ("main", "check") and s.reason not in excluded]
     test_counts = {f"test_{state}": sum(s.status == state for s in tests) for state in states}
     total = len(tests)
     checks = [a for step in tests for a in step.assertions
@@ -277,7 +294,11 @@ def aggregate(result: CollectionResult) -> CollectionResult:
                     "checks_total": len(checks), "checks_passed": sum(a.passed and not a.error for a in checks),
                     "checks_failed": sum(not a.passed and not a.error for a in checks),
                     "checks_error": sum(bool(a.error) for a in checks)}
-    incomplete = any(s.status in ('skipped','cancelled') and s.reason != 'cleanup_condition_not_met' for s in result.steps) or result.lifecycle in ("cancelled", "interrupted", "cancelling")
+    if any(step.reason == 'loop_aborted' for step in result.steps):
+        # The skipped remainder is a bounded summary, not a fabricated list of
+        # dynamic test instances. Its denominator is therefore unknown.
+        result.stats['completeness'] = None
+    incomplete = any(s.status in ('skipped','cancelled') and s.reason not in excluded | {'cleanup_condition_not_met'} for s in result.steps) or result.lifecycle in ("cancelled", "interrupted", "cancelling")
     unverified = test_counts["test_unverified"] or not total
     if result.error_message or counts["error"]:
         result.verdict = "error"

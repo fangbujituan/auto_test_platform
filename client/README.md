@@ -39,6 +39,12 @@ npm run preview   # 预览构建产物
 
 需求抽屉全屏按钮旁的链接按钮可复制当前需求链接，同时保留列表筛选条件。团队分享时应使用同事可访问的部署域名；`localhost` 仅指向访问者本机。资源链接仍受原有登录和访问权限控制。
 
+## 接口目录排序
+
+新增接口目录默认排在所属层级最上方。拖动目录到同级目录前后即可调整顺序；移动到其他父目录仍使用目录菜单中的“移动”操作。“未分类”、接口和接口用例不参与目录排序。
+
+顺序通过 `PUT /api/projects/:projectId/folders/reorder` 提交完整同级目录 ID 列表，事务写入数据库的 `api_folders.sort_order`，刷新或换浏览器后仍保留，无需数据库迁移。保存期间暂停拖动，失败时恢复原顺序；目录列表发生变化时重新加载后再排序。
+
 ## 测评
 
 顶部 Agent、Skill、CLI 测评分别进入 `/evaluations/agent`、`/evaluations/skill`、`/evaluations/cli` 列表。三类复用列表和详情组件，详情路径为 `/evaluations/<type>/<evaluationId>`。搜索条件与分页参数保留在 URL 中。

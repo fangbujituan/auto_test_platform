@@ -57,7 +57,9 @@ class ApiFolder(BaseModel):
         if include_children:
             result["children"] = [
                 child.to_dict(include_children=True)
-                for child in self.children.order_by(ApiFolder.sort_order)
+                for child in self.children.order_by(
+                    db.func.coalesce(ApiFolder.sort_order, 0), ApiFolder.created_at, ApiFolder.id
+                )
             ]
 
         return result

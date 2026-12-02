@@ -24,7 +24,9 @@
       <!-- 右侧详情面板 -->
       <div class="right-area" v-loading="taskLoading">
         <div v-if="!currentTask" class="empty-state">
-          <el-empty description="请选择一个自动化任务查看详情" :image-size="120" />
+          <el-empty description="选择左侧场景用例，查看和编排测试步骤" :image-size="100">
+            <el-button type="primary" @click="handleAddAutomation(null)">新建场景用例</el-button>
+          </el-empty>
         </div>
         <automation-detail-panel
           v-else
@@ -37,6 +39,8 @@
           @save="handleSaveTask"
           @execute="handleExecuteCurrent"
           @show-history="showHistory(currentTask)"
+          @add-step="handleAddStep"
+          @edit-step="handleEditStep"
           @import-api="openImport('api')"
           @import-case="openImport('case')"
           @toggle-step="handleToggleStep"
@@ -46,7 +50,7 @@
         <div v-if="activeRun" class="managed-run-status">
           <el-tag :type="runPresentation(activeRun).type">{{ runPresentation(activeRun).label }}</el-tag>
           <span>验证：{{ runPresentation(activeRun).verdictLabel }}</span>
-          <span>步骤：{{ activeRun.result?.steps?.length ?? 0 }} / {{ activeRun.source?.planned_steps ?? 'N/A' }}</span>
+          <span>步骤：{{ activeRun.result?.steps?.length ?? 0 }} / {{ activeRun.source?.planned_steps ?? '动态编排' }}</span>
           <el-button size="small" @click="showExecDetail({ id: activeRun.legacy_execution_id })">查看报告</el-button>
           <span>报告：{{ activeRun.report_status || 'pending' }}</span>
           <el-button v-if="runPresentation(activeRun).canCancel" size="small" @click="handleCancelRun(activeRun)">取消运行</el-button>
@@ -82,7 +86,7 @@
     <!-- 创建自动化任务对话框 -->
     <el-dialog
       v-model="newTaskDialogVisible"
-      title="新建自动化任务"
+      title="新建场景用例"
       width="520px"
       destroy-on-close
     >
@@ -91,10 +95,10 @@
         :rules="{ name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }] }"
         label-width="80px"
       >
-        <el-form-item label="任务名称" prop="name">
-          <el-input v-model="newTaskForm.name" placeholder="请输入任务名称" />
+        <el-form-item label="场景名称" prop="name">
+          <el-input v-model="newTaskForm.name" placeholder="请输入场景名称" />
         </el-form-item>
-        <el-form-item label="任务描述">
+        <el-form-item label="场景描述">
           <el-input v-model="newTaskForm.description" type="textarea" :rows="2" placeholder="可选" />
         </el-form-item>
       </el-form>
@@ -112,6 +116,9 @@
       :submitting="importSubmitting"
       @confirm="handleImportConfirm"
     />
+
+    <AutomationStepEditor v-model:visible="stepEditorVisible" :step="editingStep" :kind="stepKind" :saving="stepSubmitting" :database-connections="databaseConnections" @save="handleStepSave" />
+    <AutomationScenarioPicker v-model:visible="scenarioPickerVisible" :project-id="projectId" :mode="scenarioMode" :exclude-task-id="currentTask?.id" :submitting="stepSubmitting" @confirm="handleScenarioConfirm" />
 
     <automation-run-dialog v-model:visible="runDialogVisible" :task="currentTask" :project-id="projectId" :dirty="!!detailRef?.dirty" :environments="environmentList" :save-draft="saveDraft" @accepted="handleRunAccepted" />
 
@@ -202,12 +209,15 @@ import AutomationDetailPanel from '../components/automation/AutomationDetailPane
 import ImportApiDialog from '../components/automation/ImportApiDialog.vue'
 import AutomationReport from '../components/automation/AutomationReport.vue'
 import AutomationRunDialog from '../components/automation/AutomationRunDialog.vue'
+import AutomationStepEditor from '../components/automation/AutomationStepEditor.vue'
+import AutomationScenarioPicker from '../components/automation/AutomationScenarioPicker.vue'
 import { useAutomationRun } from '../composables/useAutomationRun'
 
 import {
   getAutomation, createAutomation, updateAutomation, deleteAutomation,
-  executeAutomation, getExecutions, getExecutionDetail, getExecutionStatistics,
-  importAutomationCases, deleteAutomationCase, reorderAutomationCases, getAutomationCases, updateAutomationStep
+  getExecutions, getExecutionDetail, getExecutionStatistics,
+  importAutomationCases, deleteAutomationCase, reorderAutomationCases, getAutomationCases, updateAutomationStep,
+  createAutomationStep, importAutomationScenario, getAutomationDatabaseConnections
 } from '../api/automation'
 import { getAutomationFolderTree, createFolder, updateFolder, deleteFolder } from '../api/folder'
 import { getEnvironments } from '../api/envVariable'
@@ -331,7 +341,76 @@ const importDialogVisible = ref(false)
 const importKind = ref('api')
 const importSubmitting = ref(false)
 let importTaskId = null
-const openImport = kind => { importKind.value = kind; importTaskId = currentTask.value.id; importDialogVisible.value = true }
+let importLocation = { parent_id: null, branch: 'children' }
+const openImport = (kind, parentId = null, branch = 'children') => {
+  if (!currentTask.value) return
+  importKind.value = kind
+  importTaskId = currentTask.value.id
+  importLocation = { parent_id: parentId, branch }
+  importDialogVisible.value = true
+}
+
+const stepEditorVisible = ref(false)
+const editingStep = ref(null)
+const stepKind = ref('http')
+const stepSubmitting = ref(false)
+const databaseConnections = ref([])
+const scenarioPickerVisible = ref(false)
+const scenarioMode = ref('import')
+let stepTarget = { taskId: null, parent_id: null, branch: 'children' }
+const loadDatabaseConnections = async () => {
+  databaseConnections.value = []
+  try { databaseConnections.value = (await getAutomationDatabaseConnections(projectId.value)).data || [] }
+  catch { ElMessage.error('加载数据库连接失败，请稍后重试') }
+}
+const handleAddStep = ({ kind, parentId = null, branch = 'children' }) => {
+  if (!currentTask.value?.permissions?.update) return
+  if (['api', 'case'].includes(kind)) { openImport(kind, parentId, branch); return }
+  stepTarget = { taskId: currentTask.value.id, parent_id: parentId, branch }
+  editingStep.value = null
+  if (['scenario', 'scenario-import'].includes(kind)) {
+    scenarioMode.value = kind === 'scenario' ? 'reference' : 'import'
+    scenarioPickerVisible.value = true
+    return
+  }
+  stepKind.value = kind
+  if (kind === 'database') loadDatabaseConnections()
+  stepEditorVisible.value = true
+}
+const handleEditStep = row => {
+  if (!currentTask.value?.permissions?.update) return
+  stepTarget = { taskId: currentTask.value.id, parent_id: row.parent_id ?? null, branch: row.branch || 'children' }
+  editingStep.value = row
+  stepKind.value = row.step_type || row.ref?.kind || row.ref_type
+  if (stepKind.value === 'database') loadDatabaseConnections()
+  stepEditorVisible.value = true
+}
+const handleStepSave = async data => {
+  if (stepSubmitting.value) return
+  const target = { ...stepTarget }, stepId = editingStep.value?.id
+  stepSubmitting.value = true
+  try {
+    if (stepId) await updateAutomationStep(projectId.value, target.taskId, stepId, data)
+    else await createAutomationStep(projectId.value, target.taskId, { ...data, parent_id: target.parent_id, branch: target.branch })
+    stepEditorVisible.value = false
+    await reloadSteps(target.taskId)
+    ElMessage.success(stepId ? '步骤已保存' : '步骤已添加')
+  } catch (error) { console.error('保存步骤失败:', error) }
+  finally { stepSubmitting.value = false }
+}
+const handleScenarioConfirm = async sourceTaskId => {
+  if (stepSubmitting.value) return
+  const target = { ...stepTarget }
+  stepSubmitting.value = true
+  try {
+    if (scenarioMode.value === 'import') await importAutomationScenario(projectId.value, target.taskId, { source_task_id: sourceTaskId, parent_id: target.parent_id, branch: target.branch })
+    else await createAutomationStep(projectId.value, target.taskId, { step_type: 'scenario', config: { task_id: sourceTaskId }, parent_id: target.parent_id, branch: target.branch })
+    scenarioPickerVisible.value = false
+    await reloadSteps(target.taskId)
+    ElMessage.success(scenarioMode.value === 'import' ? '场景步骤已复制导入' : '场景引用已添加')
+  } catch (error) { console.error('添加场景失败:', error) }
+  finally { stepSubmitting.value = false }
+}
 const reloadSteps = async taskId => {
   const response = await getAutomationCases(projectId.value, taskId)
   if (currentTask.value?.id === taskId) currentCases.value = response.data || []
@@ -352,7 +431,7 @@ const handleImportConfirm = async (items) => {
   importSubmitting.value = true
   try {
     await importAutomationCases(projectId.value, taskId, {
-      items, append: true
+      items, append: true, ...importLocation
     })
     ElMessage.success(`已导入 ${items.length} 个步骤`)
     importDialogVisible.value = false
@@ -610,10 +689,12 @@ onMounted(() => {
   background: var(--el-bg-color-page);
 }
 .empty-state {
+  --el-color-primary: #8b6cef;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: var(--el-bg-color);
 }
 .stats-row {
   display: flex;

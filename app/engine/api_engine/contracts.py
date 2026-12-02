@@ -101,7 +101,7 @@ def rows(spec):
         if not isinstance(choices, list) or not choices: fail('matrix values must be nonempty arrays', f'matrix.{key}')
     count = len(spec.data_rows)
     for choices in matrix.values(): count *= len(choices)
-    if count * max(1, len(spec.targets)) * spec.iterations * len(spec.requests) > spec.limits['max_instances']:
+    if count * max(1, len(spec.targets)) * spec.iterations * max(1, len(spec.requests)) > spec.limits['max_instances']:
         fail('Expanded instance limit exceeded', 'limits.max_instances')
     ids, result = set(), []
     for i, row in enumerate(spec.data_rows):
@@ -148,7 +148,8 @@ def validate(spec, context=None):
     if spec.allow_missing_variables and spec.mode != 'debug': fail('Only debug permits missing variables', 'allow_missing_variables')
     if spec.fail_strategy not in ('continue', 'fail_fast'): fail('Invalid failure strategy', 'fail_strategy')
     finite(spec.iterations, 'iterations', minimum=1, integer=True)
-    if not spec.requests: fail('Empty collection has no checks', 'requests')
+    if not spec.requests and not spec.workflow: fail('Empty collection has no checks', 'requests')
+    if not isinstance(spec.workflow, list): fail('workflow must be an array', 'workflow')
     unknown(spec.limits, LIMIT_KEYS, 'limits')
     for key in LIMIT_KEYS & spec.limits.keys(): finite(spec.limits[key], f'limits.{key}', minimum=0.001)
     for key in ('max_instances', 'max_response_bytes', 'max_evidence_bytes'): finite(spec.limits[key], f'limits.{key}', minimum=1, integer=True)
@@ -167,11 +168,19 @@ def validate(spec, context=None):
     known = set(context.variables if context else {}) | set(spec.initial_variables)
     known_rows = set.intersection(*(set(r['values']) for r in expanded_rows)) if expanded_rows else set()
     known |= known_rows
+    workflow_info = None
+    if spec.workflow:
+        from .workflow import validate_workflow
+        workflow_info = validate_workflow(spec, known, policy)
+        if len(expanded_rows) * len(spec.targets) * spec.iterations * workflow_info['expanded_count'] > spec.limits['max_instances']:
+            fail('Expanded workflow instance limit exceeded', 'limits.max_instances')
     ids, responses, dynamic_variables = set(), set(), set()
+    if workflow_info: dynamic_variables.update(workflow_info['dynamic_variables'])
     tests = 0
     warnings = []
     for i, req in enumerate(spec.requests):
         path = f'requests[{i}]'
+        if workflow_info: known = set(workflow_info['request_variables'][req.step_id])
         for phase in ('pre_script', 'post_script'):
             try: validate_script(getattr(req, phase), policy.get('script_limits'))
             except ValueError as exc: fail(str(exc), path+'.'+phase)
@@ -311,9 +320,11 @@ def validate(spec, context=None):
         responses.add(response_name)
         known.update(rule_names | post_outputs)
         dynamic_variables.update(rule_names | post_outputs)
-    if spec.mode == 'verify' and not tests: fail('No required test checks', 'requests')
+    if spec.mode == 'verify' and not tests and not spec.workflow: fail('No required test checks', 'requests')
+    if spec.workflow and not tests and not workflow_info['script_checks']:
+        warnings.append({'code': 'no_test_checks', 'field_path': 'workflow', 'message': 'Control-only workflow can run but cannot produce a verified pass'})
     return {'valid': True, 'errors': [], 'warnings': warnings, 'effective_mode': spec.mode,
-            'schema_version': spec.schema_version, 'instance_count':len(expanded_rows)*len(spec.targets)*spec.iterations*len(spec.requests),
+            'schema_version': spec.schema_version, 'instance_count':len(expanded_rows)*len(spec.targets)*spec.iterations*(workflow_info['expanded_count'] if workflow_info else len(spec.requests)),
             'instances':[{'step_id':r.step_id,'data_row_id':row['id'],'iteration_index':iteration,'target_id':t['id'],'role':r.role}
                 for row in expanded_rows for iteration in range(spec.iterations) for t in spec.targets for r in spec.requests],
             'limits':spec.limits, 'required_plugins':sorted({a.type for r in spec.requests for a in r.assertions}),

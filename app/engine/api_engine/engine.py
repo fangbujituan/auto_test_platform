@@ -104,7 +104,9 @@ class ApiEngine:
                 "modes": ["debug", "verify"],
                 "operations": ["capabilities", "validate", "preview", "run", "run_file"],
                 "assertions": AssertionRegistry.describe(), "extractors": ExtractorRegistry.describe(),
-                "features": ["data_rows", "matrix", "auth", "retry", "response_compare", "poll", "cleanup"],
+                "features": ["data_rows", "matrix", "auth", "retry", "response_compare", "poll", "cleanup", "workflow"],
+                "workflow": {"step_types": ["request", "group", "if", "for", "foreach", "script", "database", "wait", "scenario"],
+                             "database_dialects": ["sqlite", "mysql", "postgresql"], "max_depth": 16, "max_nodes": 1000},
                 "limits": {"timeout": 300, "max_instances": 1000, "max_response_bytes": 2000000}}
 
     def validate(self, payload, *, context=None):

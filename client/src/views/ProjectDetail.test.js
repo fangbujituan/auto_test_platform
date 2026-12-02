@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   api: Object.fromEntries(['getApis', 'createApi', 'updateApi', 'deleteApi', 'getApiCategories', 'testApi',
     'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase', 'testApiDraft'].map(key => [key, vi.fn()])),
-  folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
+  folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'reorderFolders', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
   message: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(),
 }))
@@ -77,8 +77,8 @@ const savedCase = (id = 1, request = {}) => ({ type: 'api_case', id: `api_case_$
 let tree
 const resetTree = () => { tree = [{ type: 'folder', raw_id: 1, id: 'folder_1', name: '模块', children: [sourceApi()] }] }
 async function settle() { for (let count = 0; count < 12; count++) { await Promise.resolve(); await nextTick() } }
-function deferred() { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
-async function mountPage(path = '/projects/1') {
+function deferred() { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail }); return { promise, resolve, reject } }
+async function mountPage(path = '/projects/1', { realTree = false } = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:projectId', component: ProjectDetail }] })
   await router.push(path)
   const app = createApp({ render: () => h(RouterView) })
@@ -87,7 +87,7 @@ async function mountPage(path = '/projects/1') {
   for (const name of ['ElIcon', 'ElTag', 'ElDropdown', 'ElForm', 'ElFormItem', 'ElDescriptions', 'ElDescriptionsItem', 'ElText', 'ElAlert']) app.component(name, Slot)
   for (const name of ['ElEmpty', 'ElDropdownMenu', 'ElTreeSelect']) app.component(name, Empty)
   app.component('ElDialog', Dialog)
-  app.component('ElTree', Tree)
+  app.component('ElTree', realTree ? (await vi.importActual('element-plus')).ElTree : Tree)
   app.component('ElButton', Button)
   app.component('ElInput', defineComponent({ props: ['modelValue'], emits: ['update:modelValue'], setup: (props, { emit }) => () =>
     h('input', { value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) }) }))
@@ -98,7 +98,10 @@ async function mountPage(path = '/projects/1') {
   apps.push({ app, container })
   await settle()
   const state = () => app._instance.subTree.component.subTree.component.setupState
-  return { container, state, router, async click(selector) { container.querySelector(selector).click(); await settle() } }
+  return { container, state, router,
+    unmount() { apps.splice(apps.findIndex(item => item.app === app), 1); app.unmount(); container.remove() },
+    async click(selector) { container.querySelector(selector).click(); await settle() },
+  }
 }
 
 beforeEach(() => {
@@ -1024,4 +1027,219 @@ it('retains pre-script assertion failures even when no HTTP request was sent', a
   expect(page.state().activeTab.responseData.statusCode).toBe(0)
   expect(page.state().activeTab.responseData.info.assertions[0].passed).toBe(false)
   expect(page.state().activeTab.responseData.info.scripts[0].phase).toBe('pre')
+})
+
+describe('database-backed API folder ordering', () => {
+  const folder = (id, parentId = null, children = []) => ({
+    id: `folder_${id}`, raw_id: id, type: 'folder', folder_type: 'api', project_id: 1,
+    name: `目录 ${id}`, parent_id: parentId, sort_order: 0, children,
+  })
+  const rootIds = page => page.state().treeData.map(node => node.raw_id)
+  const childIds = page => page.state().treeData.find(node => node.raw_id === 1).children.map(node => node.id)
+  const find = (nodes, id) => {
+    for (const data of nodes) {
+      if (data.type === 'folder' && data.raw_id === id) return data
+      const match = find(data.children || [], id)
+      if (match) return match
+    }
+  }
+  // Reproduce ElTree's public event order and its mutation of the supplied data.
+  const beginDrop = (page, sourceId, targetId, type = 'before') => {
+    const state = page.state()
+    const source = find(state.treeData, sourceId)
+    const target = find(state.treeData, targetId)
+    const siblings = source.parent_id == null ? state.treeData : find(state.treeData, source.parent_id).children
+    const parent = { childNodes: siblings.map(data => ({ data })) }
+    const draggingNode = { data: source, parent }
+    const dropNode = { data: target, parent }
+    state.handleFolderDragStart(draggingNode)
+    siblings.splice(siblings.indexOf(source), 1)
+    siblings.splice(siblings.indexOf(target) + (type === 'after' ? 1 : 0), 0, source)
+    parent.childNodes = siblings.map(data => ({ data, parent }))
+    draggingNode.parent = null
+    state.handleFolderDragEnd(draggingNode, dropNode, type)
+    return { draggingNode, dropNode, finish: () => state.handleFolderDrop(draggingNode, dropNode, type) }
+  }
+
+  beforeEach(() => {
+    tree = [
+      folder(1, null, [folder(11, 1, [{ ...sourceApi(), folder_id: 11 }]), folder(12, 1),
+        { ...sourceApi(), id: 'api_2', raw_id: 2 }]),
+      folder(2), folder(3),
+      { ...folder(0), id: 'folder_uncategorized', is_virtual: true, name: '未分类', children: [sourceApi()] },
+    ]
+  })
+
+  it('only allows real folders to be reordered before or after siblings', async () => {
+    const page = await mountPage()
+    const state = page.state()
+    const root = { data: find(state.treeData, 1) }
+    const sibling = { data: find(state.treeData, 2) }
+    const child = { data: find(state.treeData, 11) }
+    expect(state.allowFolderDrag(root)).toBe(true)
+    expect(state.allowFolderDrop(root, sibling, 'prev')).toBe(true)
+    expect(state.allowFolderDrop(root, sibling, 'next')).toBe(true)
+    expect(state.allowFolderDrop(root, sibling, 'inner')).toBe(false)
+    expect(state.allowFolderDrop(root, child, 'prev')).toBe(false)
+    expect(state.allowFolderDrop(root, root, 'next')).toBe(false)
+    for (const data of [sourceApi(), savedCase(), tree[3], { ...folder(4), raw_id: '4' }]) {
+      expect(state.allowFolderDrag({ data })).toBe(false)
+      expect(state.allowFolderDrop(root, { data }, 'prev')).toBe(false)
+    }
+    state.loading = true
+    expect(state.allowFolderDrag(root)).toBe(false)
+    expect(state.allowFolderDrop(root, sibling, 'next')).toBe(false)
+  })
+
+  it('persists all root sibling IDs in order while keeping the virtual group last', async () => {
+    const page = await mountPage()
+    await beginDrop(page, 3, 1).finish()
+    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
+      { type: 'api', parent_id: null, folder_ids: [3, 1, 2] })
+    expect(rootIds(page)).toEqual([3, 1, 2, 0])
+    expect(page.state().treeData.slice(0, 3).map(node => node.sort_order)).toEqual([0, 1, 2])
+    expect(mocks.message.success).toHaveBeenCalledWith('目录顺序已保存')
+    expect(page.state().savingFolderOrder).toBe(false)
+  })
+
+  it('saves only sibling folders under the correct parent and preserves API and case children', async () => {
+    tree[0].children[0].children[0].children.push(savedCase())
+    const page = await mountPage()
+    await beginDrop(page, 12, 11).finish()
+    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
+      { type: 'api', parent_id: 1, folder_ids: [12, 11] })
+    expect(childIds(page)).toEqual(['folder_12', 'folder_11', 'api_2'])
+    expect(find(page.state().treeData, 11).children[0].children[0].type).toBe('api_case')
+    expect(rootIds(page)).toEqual([1, 2, 3, 0])
+  })
+
+  it('does not save a no-op or a cancelled drag', async () => {
+    const page = await mountPage()
+    await beginDrop(page, 2, 3).finish()
+    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
+    expect(rootIds(page)).toEqual([1, 2, 3, 0])
+    expect(page.state().savingFolderOrder).toBe(false)
+    const source = { data: find(page.state().treeData, 3) }
+    const target = { data: find(page.state().treeData, 1) }
+    page.state().handleFolderDragStart(source)
+    page.state().handleFolderDragEnd(source, null, 'none')
+    await page.state().handleFolderDrop(source, target, 'before')
+    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
+    expect(mocks.message.success).not.toHaveBeenCalled()
+  })
+
+  it('rejects an incomplete sibling list without saving partial order', async () => {
+    const page = await mountPage()
+    const drop = beginDrop(page, 3, 1)
+    drop.dropNode.parent.childNodes = drop.dropNode.parent.childNodes.filter(node => node.data.raw_id !== 2)
+    await drop.finish()
+    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
+    expect(rootIds(page)).toEqual([1, 2, 3, 0])
+  })
+
+  it('locks dragging until the write completes and defers refresh to the saved order', async () => {
+    const page = await mountPage()
+    const pending = deferred()
+    mocks.folders.reorderFolders.mockReturnValueOnce(pending.promise)
+    const saving = beginDrop(page, 3, 1).finish()
+    await settle()
+    const state = page.state()
+    expect(state.savingFolderOrder).toBe(true)
+    expect(state.allowFolderDrag({ data: find(state.treeData, 2) })).toBe(false)
+    expect(page.container.querySelector('.tree-container').getAttribute('aria-busy')).toBe('true')
+    mocks.folders.getFolderTree.mockClear()
+    expect(await state.loadTree()).toBe(false)
+    expect(mocks.folders.getFolderTree).not.toHaveBeenCalled()
+    tree = [tree[2], tree[0], tree[1], tree[3]]
+    pending.resolve({ code: 0 })
+    await saving; await settle()
+    expect(state.savingFolderOrder).toBe(false)
+    expect(state.allowFolderDrag({ data: find(state.treeData, 2) })).toBe(true)
+    expect(mocks.folders.getFolderTree).toHaveBeenCalledExactlyOnceWith(1)
+    expect(rootIds(page)).toEqual([3, 1, 2, 0])
+  })
+
+  it('restores the original order after a failed write and allows retry', async () => {
+    const page = await mountPage()
+    mocks.folders.reorderFolders.mockRejectedValueOnce(new Error('Database unavailable'))
+    await beginDrop(page, 3, 1).finish()
+    expect(rootIds(page)).toEqual([1, 2, 3, 0])
+    expect(mocks.message.error).toHaveBeenCalledWith('目录排序保存失败，已恢复原顺序，请重试')
+    expect(mocks.message.success).not.toHaveBeenCalled()
+    expect(page.state().savingFolderOrder).toBe(false)
+    await beginDrop(page, 2, 3, 'after').finish()
+    expect(mocks.folders.reorderFolders).toHaveBeenLastCalledWith(1,
+      { type: 'api', parent_id: null, folder_ids: [1, 3, 2] })
+    expect(rootIds(page)).toEqual([1, 3, 2, 0])
+  })
+
+  it('reloads the database tree after a sibling conflict instead of hiding concurrent additions', async () => {
+    const page = await mountPage()
+    tree.unshift(folder(4))
+    mocks.folders.reorderFolders.mockRejectedValueOnce({ response: { status: 409 } })
+    mocks.folders.getFolderTree.mockClear()
+    await beginDrop(page, 3, 1).finish()
+    expect(mocks.folders.getFolderTree).toHaveBeenCalledExactlyOnceWith(1)
+    expect(rootIds(page)).toEqual([4, 1, 2, 3, 0])
+    expect(mocks.message.warning).toHaveBeenCalledWith('目录已发生变化，已刷新，请重新排序')
+    expect(mocks.message.success).not.toHaveBeenCalled()
+    expect(page.state().savingFolderOrder).toBe(false)
+  })
+
+  it.each(['resolve', 'reject'])('does not notify a disposed page when a pending write %ss', async outcome => {
+    const page = await mountPage()
+    const pending = deferred()
+    mocks.folders.reorderFolders.mockReturnValueOnce(pending.promise)
+    const saving = beginDrop(page, 3, 1).finish()
+    await settle()
+    page.unmount()
+    pending[outcome](outcome === 'resolve' ? { code: 0 } : new Error('Late failure'))
+    await saving; await settle()
+    expect(mocks.message.success).not.toHaveBeenCalled()
+    expect(mocks.message.error).not.toHaveBeenCalled()
+  })
+
+  it('uses actual ElTree drag events and preserves expanded and selected descendants after save and refresh', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    const state = page.state()
+    state.treeRef.getNode('folder_1').expand()
+    state.treeRef.getNode('folder_11').expand()
+    state.treeRef.setCurrentKey('folder_11')
+    await settle()
+    mocks.folders.reorderFolders.mockImplementationOnce(async () => {
+      tree = [tree[1], tree[2], tree[0], tree[3]]
+      return { code: 0 }
+    })
+    const source = page.container.querySelector('[data-key="folder_1"]')
+    const target = page.container.querySelector('[data-key="folder_3"]')
+    const content = target.querySelector('.el-tree-node__content')
+    const bounds = vi.spyOn(content, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 132, left: 0, right: 300, width: 300, height: 32, x: 0, y: 100,
+    })
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+    const dispatch = (element, type, clientY = 131) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY })
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+      element.dispatchEvent(event)
+    }
+    try {
+      dispatch(source, 'dragstart')
+      dispatch(target, 'dragover')
+      dispatch(target, 'drop')
+      dispatch(source, 'dragend')
+      await settle()
+    } finally { bounds.mockRestore() }
+    expect(dataTransfer.setData).toHaveBeenCalled()
+    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
+      { type: 'api', parent_id: null, folder_ids: [2, 3, 1] })
+    expect(rootIds(page)).toEqual([2, 3, 1, 0])
+    expect(state.treeRef.getNode('folder_1').expanded).toBe(true)
+    expect(state.treeRef.getNode('folder_11').expanded).toBe(true)
+    expect(state.treeRef.getCurrentKey()).toBe('folder_11')
+    await state.loadTree(); await settle()
+    expect(rootIds(page)).toEqual([2, 3, 1, 0])
+    expect(state.treeRef.getNode('folder_1').expanded).toBe(true)
+    expect(state.treeRef.getNode('folder_11').expanded).toBe(true)
+    expect(state.treeRef.getCurrentKey()).toBe('folder_11')
+  })
 })

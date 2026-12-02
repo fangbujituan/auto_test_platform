@@ -159,3 +159,15 @@ export const updateAutomationStep = (projectId, taskId, stepId, data) => request
 export const getAutomationSnapshot = (projectId, taskId, runId) => request({
   url: `/projects/${projectId}/automations/${taskId}/runs/${encodeURIComponent(runId)}/snapshot`
 })
+
+
+/** Create an inline request, control step or scenario reference. */
+export const createAutomationStep = (projectId, taskId, data) => request({
+  url: `/projects/${projectId}/automations/${taskId}/steps`, method: 'post', data
+})
+export const importAutomationScenario = (projectId, taskId, data) => request({
+  url: `/projects/${projectId}/automations/${taskId}/steps/import-scenario`, method: 'post', data
+})
+export const getAutomationDatabaseConnections = projectId => request({
+  url: `/projects/${projectId}/automations/database-connections`
+})

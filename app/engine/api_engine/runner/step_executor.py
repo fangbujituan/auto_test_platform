@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ..contracts import check_target
 from .._utils import json_equal
-from ..results import StepResult, AssertionOutcome, ExtractOutcome
+from ..results import StepResult, AssertionOutcome, ExtractOutcome, step_instance_id
 from ..checks import validate_assertion, validate_extractor
 from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
 from ..http.custom import send_custom_transport, transport_state, apply_transport_state
@@ -46,7 +46,8 @@ class StepExecutor:
             passed=False, request=None, response=None, assertions=[], extracts=[], duration=0,
             started_at=start, finished_at=start, status='error', step_id=spec.step_id,
             target_id=ctx.target_id, data_row_id=ctx.data_row_id, iteration_index=ctx.iteration_index,
-            role=spec.role, instance_id='/'.join(quote(str(v),safe='') for v in (spec.step_id,ctx.data_row_id,ctx.iteration_index,ctx.target_id)))
+            role=spec.role, workflow_path=list(ctx.workflow_path),
+            instance_id=step_instance_id(spec.step_id, ctx.data_row_id, ctx.iteration_index, ctx.target_id, ctx.workflow_path))
         result._redactor = ctx.redactor
         cleanup = spec.role == 'cleanup'
         pending = {}

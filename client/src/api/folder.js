@@ -70,6 +70,16 @@ export function updateFolder(projectId, folderId, data) {
   })
 }
 
+// 保存同一父目录下的完整目录顺序，由服务端事务写入数据库。
+export function reorderFolders(projectId, data) {
+  return request({
+    url: `/projects/${projectId}/folders/reorder`,
+    method: 'put',
+    data,
+    silentError: true
+  })
+}
+
 // 删除目录
 export function deleteFolder(projectId, folderId) {
   return request({

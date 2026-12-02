@@ -174,6 +174,7 @@ class CollectionSpec:
     matrix: dict = field(default_factory=dict)
     source: dict = field(default_factory=dict)
     sensitive_paths: list[str] = field(default_factory=list)
+    workflow: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -193,4 +194,5 @@ class CollectionSpec:
             "matrix": self.matrix,
             "source": self.source,
             "sensitive_paths": self.sensitive_paths,
+            "workflow": self.workflow,
         }
