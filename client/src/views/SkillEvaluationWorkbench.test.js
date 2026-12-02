@@ -22,7 +22,7 @@ async function mount(path = '/evaluations/skill?project_id=1') {
 }
 beforeEach(() => {
   mocks.files.uploadFile.mockReset().mockResolvedValue({ data: { id: 'uploaded-file' } })
-  mocks.files.getFilePolicy.mockReset().mockResolvedValue({ data: { purposes: { skill_package: { maxBytes: 20 * 1024 * 1024, extensions: ['zip'] } } } })
+  mocks.files.getFilePolicy.mockReset().mockResolvedValue({ data: { purposes: { skill_package: { maxBytes: 50 * 1024 * 1024, extensions: ['zip'] } } } })
   Object.values(mocks.api).forEach(mock => mock.mockReset().mockResolvedValue({ data: [] }))
   mocks.projects.mockReset().mockResolvedValue({ data: [{ id: 1, name: '项目 A' }, { id: 2, name: '项目 B' }] })
   mocks.api.getSkillOverview.mockResolvedValue({ data: { permissions: { read: true, write: true, execute: true } } })
@@ -156,7 +156,7 @@ describe('project-scoped Skill workbench', () => {
     mocks.api.createSkillVersion.mockRejectedValue(new Error('结构检查未通过'))
     const page = await mount(); await openUpload(page)
     expect(page.container.querySelector('input[type=file]').accept).toBe('.zip')
-    expect(page.container.textContent).toContain('20.0 MiB')
+    expect(page.container.textContent).toContain('50.0 MiB')
     registerVersion(page); await settle()
     expect(mocks.files.uploadFile).toHaveBeenCalledTimes(1)
     expect(mocks.files.uploadFile.mock.calls[0][1]).toMatchObject({ purpose: 'skill_package', projectId: '1' })

@@ -58,13 +58,13 @@ Skill 包必须属于项目。平台管理员沿用已有项目权限规则，�
 
 | 用途 | 格式 | 最大文件大小 |
 | --- | --- | --- |
-| `skill_package` | `zip` | `FILE_MAX_UPLOAD_BYTES`、`SKILL_EVALUATION_MAX_UPLOAD_BYTES`、20 MiB 三者的最小值 |
+| `skill_package` | `zip` | `FILE_MAX_UPLOAD_BYTES`、`SKILL_EVALUATION_MAX_UPLOAD_BYTES`、50 MiB 三者的最小值 |
 | `excel_compare` | `xlsx`、`xls` | `FILE_MAX_UPLOAD_BYTES`，默认 50 MiB |
 | `attachment` | `txt/log/md/csv/json/yaml/yml/pdf/png/jpg/jpeg/gif/webp/zip/xlsx/xls/doc/docx/ppt/pptx` | `FILE_MAX_UPLOAD_BYTES`，默认 50 MiB |
 
 拒绝空文件、路径分隔符、控制字符和超过 255 个 UTF-8 字节的文件名。存储名由服务端生成。上传同时限制 HTTP 请求体和实际读取字节数，不只依赖浏览器报告的大小；共享入口限制 multipart 字段数量和字段内存。
 
-ZIP 与基于 ZIP 的 Office 文件限制成员数为 10,000、声明的展开总量不超过 `min(200 MiB, 当前用途上限 × 20)`，拒绝加密、不支持的压缩方式及异常压缩比，并检查 ZIP 完整性及 Office 必要条目。XLS 检查 OLE 头及工作簿目录链；图片、PDF 等检查对应文件头。这些属于格式检查，不是病毒扫描，也不保证任意业务解析器的内存或执行时间有界。Skill 登记继续执行更严格的包路径、成员类型及展开大小检查。
+ZIP 与基于 ZIP 的 Office 文件限制成员数为 10,000、声明的展开总量不超过 `min(200 MiB, 当前用途上限 × 20)`，拒绝加密、不支持的压缩方式及异常压缩比，并检查 ZIP 完整性及 Office 必要条目。XLS 检查 OLE 头及工作簿目录链；图片、PDF 等检查对应文件头。这些属于格式检查，不是病毒扫描，也不保证任意业务解析器的内存或执行时间有界。Skill 登记继续执行更严格的包路径和成员类型检查：解压后单个文件最多 50 MiB、累计展开总量最多 64 MiB、冻结包最多 1000 个文件。组合交付包的外层和内层共用展开大小及条目数量预算，内层 ZIP 本身也计入展开预算；冻结和运行前再次检查最终包的大小及文件数。超限错误会说明单文件或总大小原因，并给出实际大小及上限。
 
 常见错误还包括 `413 / FILE_TOO_LARGE`、`400 / FILE_EXTENSION_NOT_ALLOWED`、`400 / FILE_TYPE_INVALID`、`400 / FILE_ARCHIVE_LIMIT`、`409 / FILE_INTEGRITY_FAILED`。身份/CSRF 错误沿用平台认证响应中的 `error_code`；文件服务错误使用 `reasonCode`。入口代理产生的 413 不保证使用应用 JSON 格式。
 
@@ -86,7 +86,16 @@ ZIP 与基于 ZIP 的 Office 文件限制成员数为 10,000、声明的展开�
 
 1. `POST /api/files`，上传用途为 `skill_package`，并带目标项目的 `projectId`。
 2. 成功后，向 `POST /api/skill-evaluation/skills/<skill_id>/versions` 提交 JSON：`{"fileId":"<上传返回的 id>"}`，保留当前项目上下文。
-3. 后端再次校验文件用途与项目，验证存储内容，然后进行 Skill 包解压、`SKILL.md` 校验和内容冻结；登记成功后绑定版本引用。
+3. 后端再次校验文件用途与项目，验证存储内容，然后进行 Skill 包解压、交付结构识别、`SKILL.md` 校验和内容冻结；登记成功后绑定版本引用。
+
+支持普通 Skill 包和组合交付包：
+
+- 普通 Skill 包的根目录包含 `SKILL.md`，也允许 ZIP 外层只有一个包装目录。
+- 组合交付包的根目录没有 `SKILL.md`，但包含唯一一个顶层 Skill ZIP，以及同级的 CLI 安装包等附件。平台展开这个 Skill ZIP，将其中的 Skill 内容与同级附件合并；内层 Skill ZIP 也允许一个包装目录。
+
+只自动展开这一层 Skill ZIP，不继续递归寻找更深的 ZIP。包含多个顶层 ZIP、合并路径重复或大小写及等价字符冲突时返回 `PACKAGE_INVALID`，不会猜测来源或覆盖文件。外层和内层累计最多 1000 个文件、2000 个文件及目录条目，内层 ZIP 本身计入文件数；两层继续使用相同的路径、链接、压缩比及累计展开大小限制。
+
+同级附件按原文件名保留在冻结包中，参与文件清单及内容摘要，并随整个 Skill 包挂载到运行容器。内层 Skill ZIP 的内容参与摘要，ZIP 容器本身不再作为冻结包成员；原始上传包仍由文件服务保留。因此相同的 Skill 内容和附件会得到与手工整理后上传相同的摘要，附件变化会形成新版本。导入阶段只校验和保存文件，不安装或执行 `.tgz` 等附件；安装步骤由运行环境或 Skill 执行流程负责。
 
 旧版直接 multipart 上传到版本接口的调用仍走同一文件服务。Git 导入继续使用 HTTPS 仓库、精确 commit 与可选子目录，不需要预上传文件。文件上传成功并不等于 Skill 包有效，也不等于来源已完成独立审核。
 
@@ -125,7 +134,7 @@ Skill 的冻结包、执行证据分别使用 `SKILL_EVALUATION_STORAGE_DIR`、`
 | `FILE_MAX_UPLOAD_BYTES` | `52428800`（50 MiB） | 通用文件大小上限；用途规则可能更严格 |
 | `FILE_TEMP_TTL_HOURS` | `24` | 临时未绑定上传的保留期 |
 | `FILE_TRASH_RETENTION_DAYS` | `7` | 回收站保留期 |
-| `SKILL_EVALUATION_MAX_UPLOAD_BYTES` | `20971520`（20 MiB） | Skill 来源 ZIP 大小上限 |
+| `SKILL_EVALUATION_MAX_UPLOAD_BYTES` | `52428800`（50 MiB） | Skill 来源 ZIP 大小上限 |
 
 应用应具有私有目录的读写权限。不要把该目录挂在前端静态路径下，也不要用 Nginx `alias` 直接暴露文件。
 

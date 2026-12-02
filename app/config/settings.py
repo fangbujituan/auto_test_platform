@@ -77,7 +77,7 @@ class Config:
     SKILL_EVALUATION_RESULTS_DIR = os.getenv("SKILL_EVALUATION_RESULTS_DIR") or str(Path(__file__).resolve().parents[2] / "skill-evaluation-results")
     SKILL_EVALUATION_DOCKER_BIN = os.getenv("SKILL_EVALUATION_DOCKER_BIN", "docker")
     SKILL_EVALUATION_GIT_HOSTS = [host.strip() for host in os.getenv("SKILL_EVALUATION_GIT_HOSTS", "github.com").split(",") if host.strip()]
-    SKILL_EVALUATION_MAX_UPLOAD_BYTES = int(os.getenv("SKILL_EVALUATION_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+    SKILL_EVALUATION_MAX_UPLOAD_BYTES = int(os.getenv("SKILL_EVALUATION_MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
     SKILL_EVALUATION_MAX_UNITS = int(os.getenv("SKILL_EVALUATION_MAX_UNITS", "1800"))
     SKILL_EVALUATION_MAX_PENDING_RUNS = int(os.getenv("SKILL_EVALUATION_MAX_PENDING_RUNS", "20"))
     SKILL_EVALUATION_MAX_CONCURRENT_RUNS = int(os.getenv("SKILL_EVALUATION_MAX_CONCURRENT_RUNS", "20"))

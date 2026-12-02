@@ -71,7 +71,7 @@ def upload_limit(purpose):
     if purpose not in PURPOSE_EXTENSIONS:
         _fail("不支持的文件用途", 400, "FILE_PURPOSE_INVALID")
     configured = _config_int("FILE_MAX_UPLOAD_BYTES", 50 * MIB)
-    return min(configured, _config_int("SKILL_EVALUATION_MAX_UPLOAD_BYTES", 20 * MIB), 20 * MIB) if purpose == "skill_package" else configured
+    return min(configured, _config_int("SKILL_EVALUATION_MAX_UPLOAD_BYTES", 50 * MIB), 50 * MIB) if purpose == "skill_package" else configured
 
 
 def _active(user):

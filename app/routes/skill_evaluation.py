@@ -127,7 +127,7 @@ def skills():
 def versions(skill_id):
     if request.method == "POST":
         # Bound multipart parsing before Flask spools the compatibility upload.
-        request.max_content_length = int(current_app.config.get("SKILL_EVALUATION_MAX_UPLOAD_BYTES", 20 * 1024 * 1024)) + 1024 * 1024
+        request.max_content_length = int(current_app.config.get("SKILL_EVALUATION_MAX_UPLOAD_BYTES", 50 * 1024 * 1024)) + 1024 * 1024
     data = request.get_json(silent=True) or {}
     supplied = {"project_id": data.get("projectId")} if isinstance(data, dict) else {}
     if request.method == "GET":

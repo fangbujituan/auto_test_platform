@@ -17,7 +17,7 @@ import { authState } from '../stores/auth'
 let app, container
 beforeEach(() => {
   mocks.files.uploadFile.mockReset().mockResolvedValue({ data: { id: 'uploaded-file' } })
-  mocks.files.getFilePolicy.mockReset().mockResolvedValue({ data: { purposes: { skill_package: { maxBytes: 20 * 1024 * 1024, extensions: ['zip'] } } } })
+  mocks.files.getFilePolicy.mockReset().mockResolvedValue({ data: { purposes: { skill_package: { maxBytes: 50 * 1024 * 1024, extensions: ['zip'] } } } })
   authState.user = { id: 1, username: 'authorized-render-test' }
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }))

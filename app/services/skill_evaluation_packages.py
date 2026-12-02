@@ -15,19 +15,31 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import unicodedata
 from urllib.parse import unquote, urlparse
 import zipfile
+import zlib
 
 import yaml
 
 MAX_FILES = 1000
-MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 
 
 class PackageError(ValueError):
     """Invalid, unsafe, changed, or unavailable package input."""
+
+
+def _format_size(size):
+    if size < 1024 * 1024:
+        return f"{size} 字节"
+    return f"{size / (1024 * 1024):.1f} MiB（{size} 字节）"
+
+
+def _path_key(path):
+    return unicodedata.normalize("NFC", path.casefold())
 
 
 def canonical_digest(value):
@@ -112,14 +124,18 @@ def inspect_package(source_dir):
             info = entry.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise PackageError(f"Skill 包不能包含链接或特殊文件：{relative}")
-            if relative.casefold() in names:
+            if _path_key(relative) in names:
                 raise PackageError("Skill 包含大小写冲突的路径。")
-            names.add(relative.casefold())
+            names.add(_path_key(relative))
             if info.st_size > MAX_FILE_BYTES:
-                raise PackageError(f"文件超过 16 MiB：{relative}")
+                raise PackageError(f"单个文件超过上限：{relative}，大小 {_format_size(info.st_size)}，"
+                                   f"上限 {_format_size(MAX_FILE_BYTES)}。")
             total += info.st_size
-            if len(files) >= MAX_FILES or total > MAX_PACKAGE_BYTES:
-                raise PackageError("Skill 包超过 1000 文件或 64 MiB 限制。")
+            if len(files) >= MAX_FILES:
+                raise PackageError(f"Skill 包文件数量超过上限：{MAX_FILES} 个。")
+            if total > MAX_PACKAGE_BYTES:
+                raise PackageError(f"Skill 包总大小超过上限：{_format_size(total)}，"
+                                   f"上限 {_format_size(MAX_PACKAGE_BYTES)}。")
             data = entry.read_bytes()
             if len(data) != info.st_size:
                 raise PackageError("导入过程中来源文件发生变化，请重试。")
@@ -194,53 +210,124 @@ def freeze_text_package(files, storage_root, source=None):
         return freeze_package(temp, storage_root, source or {"type": "text"})
 
 
-def freeze_zip_package(zip_source, storage_root, source=None):
+def _extract_zip(zip_source, target, budget):
+    """Check both archive layers against one budget before writing any entries."""
     if isinstance(zip_source, bytes):
         if len(zip_source) > MAX_ARCHIVE_BYTES:
-            raise PackageError("ZIP 超过 32 MiB。")
+            raise PackageError(f"ZIP 超过 {_format_size(MAX_ARCHIVE_BYTES)}。")
         stream = io.BytesIO(zip_source)
     else:
         archive = Path(zip_source)
         if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > MAX_ARCHIVE_BYTES:
-            raise PackageError("ZIP 不存在或超过 32 MiB。")
+            raise PackageError(f"ZIP 不存在或超过 {_format_size(MAX_ARCHIVE_BYTES)}。")
         stream = archive
+    with zipfile.ZipFile(stream) as archive:
+        entries, seen, paths = archive.infolist(), set(), {}
+        budget["entries"] += len(entries)
+        if budget["entries"] > MAX_FILES * 2:
+            raise PackageError("ZIP 累计条目数量超过限制。")
+        for item in entries:
+            relative = safe_relative_path(item.filename.rstrip("/"))
+            folded = _path_key(relative)
+            if folded in seen:
+                raise PackageError("ZIP 包含重复或大小写冲突路径。")
+            seen.add(folded)
+            parts = PurePosixPath(relative).parts
+            for length in range(1, len(parts) + 1):
+                path = "/".join(parts[:length])
+                node = (path, length < len(parts) or item.is_dir())
+                previous = paths.setdefault(_path_key(path), node)
+                if previous != node:
+                    raise PackageError(f"ZIP 包含文件或目录路径冲突：{path}。")
+            mode = item.external_attr >> 16
+            kind = stat.S_IFMT(mode)
+            if (kind not in (0, stat.S_IFREG, stat.S_IFDIR) or item.flag_bits & 1
+                    or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise PackageError("ZIP 不允许符号链接、特殊文件、加密条目或不支持的压缩方式。")
+            if item.is_dir():
+                continue
+            budget["files"] += 1
+            budget["bytes"] += item.file_size
+            if budget["files"] > MAX_FILES:
+                raise PackageError(f"ZIP 累计文件数量超过上限：{MAX_FILES} 个。")
+            if item.file_size > MAX_FILE_BYTES:
+                raise PackageError(f"ZIP 解压后单个文件超过上限：{relative}，大小 {_format_size(item.file_size)}，"
+                                   f"上限 {_format_size(MAX_FILE_BYTES)}。")
+            if budget["bytes"] > MAX_PACKAGE_BYTES:
+                raise PackageError(f"ZIP 解压后总大小超过上限（累计外层与内层）：{_format_size(budget['bytes'])}，"
+                                   f"上限 {_format_size(MAX_PACKAGE_BYTES)}。")
+            if item.file_size > max(item.compress_size, 1) * 200:
+                raise PackageError("ZIP 条目压缩比异常。")
+        for item in entries:
+            destination = target / item.filename.rstrip("/")
+            if item.is_dir():
+                destination.mkdir(parents=True, exist_ok=True)
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(item) as handle:
+                data = handle.read(MAX_FILE_BYTES + 1)
+            if len(data) != item.file_size:
+                raise PackageError("ZIP 条目内容与声明大小不一致。")
+            destination.write_bytes(data)
+            destination.chmod(0o755 if (item.external_attr >> 16) & 0o111 else 0o644)
+
+
+def _unwrap_zip_directory(root):
+    if not (root / "SKILL.md").is_file():
+        children = list(root.iterdir())
+        if len(children) == 1 and children[0].is_dir():
+            return children[0]
+    return root
+
+
+def _merge_delivery_attachments(delivery, skill_root, nested_zip):
+    """Keep sibling assets without overwriting any Skill file or directory."""
+    paths = {_path_key(path.relative_to(skill_root).as_posix()):
+             (path.relative_to(skill_root).as_posix(), path.is_dir())
+             for path in skill_root.rglob("*")}
+    attachments = sorted((path for path in delivery.rglob("*") if path != nested_zip),
+                         key=lambda path: path.relative_to(delivery).parts)
+    for path in attachments:
+        relative = path.relative_to(delivery).as_posix()
+        existing = paths.get(_path_key(relative))
+        destination = skill_root / relative
+        shared_directory = existing == (relative, True) and path.is_dir() and destination.is_dir()
+        if (existing is not None or destination.exists()) and not shared_directory:
+            raise PackageError(f"交付包附件与 Skill 内容路径冲突：{relative}。")
+        paths[_path_key(relative)] = (relative, path.is_dir())
+    for path in attachments:
+        destination = skill_root / path.relative_to(delivery)
+        if path.is_dir():
+            destination.mkdir(parents=True, exist_ok=True)
+        else:
+            if destination.exists():
+                raise PackageError(f"交付包附件与 Skill 内容路径冲突：{path.relative_to(delivery)}。")
+            path.rename(destination)
+
+
+def freeze_zip_package(zip_source, storage_root, source=None):
     try:
-        with zipfile.ZipFile(stream) as archive, tempfile.TemporaryDirectory(prefix="atp-skill-zip-") as temp:
-            entries, total, seen = archive.infolist(), 0, set()
-            if len(entries) > MAX_FILES * 2:
-                raise PackageError("ZIP 条目数量超过限制。")
-            for item in entries:
-                relative = safe_relative_path(item.filename.rstrip("/"))
-                folded = relative.casefold()
-                if folded in seen:
-                    raise PackageError("ZIP 包含重复或大小写冲突路径。")
-                seen.add(folded)
-                mode = item.external_attr >> 16
-                kind = stat.S_IFMT(mode)
-                if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or item.flag_bits & 1:
-                    raise PackageError("ZIP 不允许符号链接、特殊文件或加密条目。")
-                if item.is_dir():
-                    continue
-                total += item.file_size
-                if item.file_size > MAX_FILE_BYTES or total > MAX_PACKAGE_BYTES:
-                    raise PackageError("ZIP 解压后超过大小限制。")
-                if item.file_size > max(item.compress_size, 1) * 200:
-                    raise PackageError("ZIP 条目压缩比异常。")
-                destination = Path(temp) / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item) as handle:
-                    data = handle.read(MAX_FILE_BYTES + 1)
-                if len(data) != item.file_size:
-                    raise PackageError("ZIP 条目内容与声明大小不一致。")
-                destination.write_bytes(data)
-                destination.chmod(0o755 if mode & 0o111 else 0o644)
-            root = Path(temp)
+        with tempfile.TemporaryDirectory(prefix="atp-skill-zip-") as temp:
+            outer = Path(temp) / "outer"
+            outer.mkdir()
+            budget = {"entries": 0, "files": 0, "bytes": 0}
+            _extract_zip(zip_source, outer, budget)
+            root = _unwrap_zip_directory(outer)
             if not (root / "SKILL.md").is_file():
-                children = list(root.iterdir())
-                if len(children) == 1 and children[0].is_dir():
-                    root = children[0]
+                candidates = sorted(path for path in root.iterdir() if path.is_file() and path.suffix.lower() == ".zip")
+                if len(candidates) > 1:
+                    raise PackageError("交付包包含多个 ZIP，无法确定 Skill；请仅保留一个 Skill ZIP。")
+                if candidates:
+                    inner = Path(temp) / "inner"
+                    inner.mkdir()
+                    _extract_zip(candidates[0], inner, budget)
+                    skill_root = _unwrap_zip_directory(inner)
+                    if not (skill_root / "SKILL.md").is_file():
+                        raise PackageError("内层 Skill ZIP 根目录必须包含 SKILL.md；交付包仅支持一层 ZIP 嵌套。")
+                    _merge_delivery_attachments(root, skill_root, candidates[0])
+                    root = skill_root
             return freeze_package(root, storage_root, source or {"type": "zip"})
-    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+    except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, zlib.error) as exc:
         raise PackageError("ZIP 无法安全解包。") from exc
 
 

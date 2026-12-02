@@ -123,7 +123,7 @@ def test_sessions_csrf_policy_and_private_isolation(app, client):
     assert client.post("/api/files", headers=bad_headers).status_code == 403
     policy = request(app, client, "get", "/policy").get_json()["data"]
     assert policy["permissions"] == {"read": True, "upload": True}
-    assert policy["purposes"]["skill_package"]["maxBytes"] == 20 * service.MIB
+    assert policy["purposes"]["skill_package"]["maxBytes"] == 50 * service.MIB
     assert request(app, client, "get", "/policy?project_id=999", actor="platform").status_code == 404
     response = upload(app, client, name="测试说明.txt")
     assert response.status_code == 201, response.get_json()

@@ -6,6 +6,7 @@ certification passed. Release qualification remains fail-closed.
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -173,6 +174,29 @@ def test_zip_version_has_real_content_digest_and_rejects_paths(app, client):
                           headers=app.config["TEST_HEADERS"]["author"])
     assert invalid.status_code == 400
     assert req(app, client, "post", f"/skills/{item['id']}/versions", {"source": {"type": "git", "url": "https://github.com/o/r", "commit": "main"}}).status_code == 400
+
+
+def test_development_bundle_registers_inner_skill_and_original_cli_attachment(app, client):
+    item = skill(app, client)
+    cli_bytes = b"Synthetic CLI release bytes\x00\xff"
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("report-skill.zip", package_bytes("Install the bundled [CLI](babi-cli.tgz)."))
+        archive.writestr("babi-cli.tgz", cli_bytes)
+    response = client.post(BASE + f"/skills/{item['id']}/versions?project_id={app.config['TEST_PROJECT']}",
+        data={"file": (io.BytesIO(output.getvalue()), "development-bundle.zip")},
+        headers=app.config["TEST_HEADERS"]["author"])
+    assert response.status_code == 201, response.get_json()
+    registered = response.get_json()["data"]
+    manifest = {entry["path"]: entry for entry in registered["manifest"]}
+    assert set(manifest) == {"SKILL.md", "babi-cli.tgz"}
+    assert manifest["babi-cli.tgz"]["size"] == len(cli_bytes)
+    assert manifest["babi-cli.tgz"]["sha256"] == hashlib.sha256(cli_bytes).hexdigest()
+    with app.app_context():
+        saved = db.session.get(SkillVersion, registered["id"])
+        assert saved.manifest == registered["manifest"]
+        assert (Path(saved.package_path) / "babi-cli.tgz").read_bytes() == cli_bytes
+        assert not (Path(saved.package_path) / "report-skill.zip").exists()
 
 
 def test_suite_requires_independent_reviewer_and_revision(app, client):
