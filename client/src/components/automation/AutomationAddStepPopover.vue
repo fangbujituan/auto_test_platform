@@ -36,9 +36,9 @@ function choose(kind) { if (!props.disabled) { visible.value = false; emit('sele
 h4 { margin: 2px 6px 8px; font-size: 11px; font-weight: 500; color: var(--el-text-color-secondary); }
 .step-options { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .step-option { display: flex; align-items: center; min-width: 0; gap: 9px; padding: 10px 7px; border: 0; border-radius: 7px; text-align: left; background: transparent; cursor: pointer; color: inherit; }
-.step-option:hover, .step-option:focus-visible { background: color-mix(in srgb, #8b6cef 9%, var(--el-bg-color)); }
-.step-option:focus-visible { outline: 2px solid #8b6cef; outline-offset: -2px; }
-.step-icon { flex-shrink: 0; display: grid; place-items: center; width: 29px; height: 29px; border-radius: 7px; color: #8b6cef; background: color-mix(in srgb, #8b6cef 10%, var(--el-bg-color)); font-size: 17px; }
+.step-option:hover, .step-option:focus-visible { background: var(--el-color-primary-light-9); }
+.step-option:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+.step-icon { flex-shrink: 0; display: grid; place-items: center; width: 29px; height: 29px; border-radius: 7px; color: var(--app-accent-text, var(--el-color-primary)); background: var(--el-color-primary-light-9); font-size: 17px; }
 .kind-api, .kind-case, .kind-http, .kind-curl { color: #569be8; background: color-mix(in srgb, #569be8 10%, var(--el-bg-color)); }
 .kind-script, .kind-database, .kind-wait { color: #ce9550; background: color-mix(in srgb, #ce9550 10%, var(--el-bg-color)); }
 .option-copy { display: flex; flex-direction: column; min-width: 0; gap: 5px; }

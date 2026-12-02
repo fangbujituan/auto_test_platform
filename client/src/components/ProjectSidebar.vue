@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
 
 .sidebar-toggle:hover {
   background: var(--el-menu-hover-bg-color, var(--el-fill-color-light));
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .sidebar-toggle .toggle-icon {

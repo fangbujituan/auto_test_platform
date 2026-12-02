@@ -80,6 +80,16 @@ export function reorderFolders(projectId, data) {
   })
 }
 
+// 根据落点原子保存目录层级、接口归属或同一接口内的用例顺序。
+export function moveTreeNode(projectId, data) {
+  return request({
+    url: `/projects/${projectId}/folders/tree/move`,
+    method: 'put',
+    data,
+    silentError: true
+  })
+}
+
 // 删除目录
 export function deleteFolder(projectId, folderId) {
   return request({

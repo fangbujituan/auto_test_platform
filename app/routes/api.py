@@ -586,7 +586,7 @@ class ApiCasesView(MethodView):
         from app.models.case import TestCase
         from app.services.api_cases import serialize_case
         api = Api.query.filter_by(id=api_id, project_id=project_id).first_or_404()
-        cases = TestCase.query.filter_by(api_id=api_id, project_id=project_id).order_by(TestCase.id).all()
+        cases = TestCase.query.filter_by(api_id=api_id, project_id=project_id).order_by(TestCase.sort_order, TestCase.id).all()
         return jsonify({"code": 0, "data": [serialize_case(case, api) for case in cases]})
 
     @login_required

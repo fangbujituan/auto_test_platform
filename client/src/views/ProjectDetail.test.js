@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   api: Object.fromEntries(['getApis', 'createApi', 'updateApi', 'deleteApi', 'getApiCategories', 'testApi',
     'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase', 'testApiDraft'].map(key => [key, vi.fn()])),
-  folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'reorderFolders', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
+  folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'reorderFolders', 'moveTreeNode', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
   message: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(),
 }))
@@ -1029,217 +1029,279 @@ it('retains pre-script assertion failures even when no HTTP request was sent', a
   expect(page.state().activeTab.responseData.info.scripts[0].phase).toBe('pre')
 })
 
-describe('database-backed API folder ordering', () => {
+describe('persistent directory, API and API-case drag and drop', () => {
   const folder = (id, parentId = null, children = []) => ({
     id: `folder_${id}`, raw_id: id, type: 'folder', folder_type: 'api', project_id: 1,
     name: `目录 ${id}`, parent_id: parentId, sort_order: 0, children,
   })
-  const rootIds = page => page.state().treeData.map(node => node.raw_id)
-  const childIds = page => page.state().treeData.find(node => node.raw_id === 1).children.map(node => node.id)
-  const find = (nodes, id) => {
+  const api = (id, folderId, cases = []) => ({ ...sourceApi(), id: `api_${id}`, raw_id: id,
+    name: `接口 ${id}`, folder_id: folderId, children: cases.map(caseId => ({ ...savedCase(caseId), api_id: id, folder_id: folderId })) })
+  const find = (nodes, key) => {
     for (const data of nodes) {
-      if (data.type === 'folder' && data.raw_id === id) return data
-      const match = find(data.children || [], id)
-      if (match) return match
+      if (data.id === key) return data
+      const found = find(data.children || [], key)
+      if (found) return found
     }
   }
-  // Reproduce ElTree's public event order and its mutation of the supplied data.
-  const beginDrop = (page, sourceId, targetId, type = 'before') => {
-    const state = page.state()
-    const source = find(state.treeData, sourceId)
-    const target = find(state.treeData, targetId)
-    const siblings = source.parent_id == null ? state.treeData : find(state.treeData, source.parent_id).children
-    const parent = { childNodes: siblings.map(data => ({ data })) }
-    const draggingNode = { data: source, parent }
-    const dropNode = { data: target, parent }
-    state.handleFolderDragStart(draggingNode)
-    siblings.splice(siblings.indexOf(source), 1)
-    siblings.splice(siblings.indexOf(target) + (type === 'after' ? 1 : 0), 0, source)
-    parent.childNodes = siblings.map(data => ({ data, parent }))
-    draggingNode.parent = null
-    state.handleFolderDragEnd(draggingNode, dropNode, type)
-    return { draggingNode, dropNode, finish: () => state.handleFolderDrop(draggingNode, dropNode, type) }
+  const node = (page, key) => ({ data: find(page.state().treeData, key) })
+  const ids = (page, parentKey) => (parentKey ? find(page.state().treeData, parentKey).children : page.state().treeData).map(data => data.id)
+  const payload = (kind, id, targetKind, targetId, position = 'inner') => ({ kind, id, target_kind: targetKind, target_id: targetId, position })
+  const committed = mutate => mocks.folders.moveTreeNode.mockImplementationOnce(async () => {
+    mutate()
+    return { code: 0, data: { changed: true } }
+  })
+
+  // Exercise Element Plus' own allow-drop checks, insertion and event ordering.
+  const drag = async (page, sourceKey, targetKey, position = 'inner', priorTargetKey = null, release = null) => {
+    const expand = nodes => nodes.forEach(data => { page.state().treeRef.getNode(data._node_key)?.expand(); expand(data.children || []) })
+    expand(page.state().treeData)
+    await settle()
+    const source = page.container.querySelector(`[data-key="${find(page.state().treeData, sourceKey)._node_key}"]`)
+    const target = page.container.querySelector(`[data-key="${find(page.state().treeData, targetKey)._node_key}"]`)
+    expect(source, `drag source ${sourceKey}`).not.toBeNull()
+    expect(target, `drop target ${targetKey}`).not.toBeNull()
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+    const dispatch = (element, type, y) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y })
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+      element.dispatchEvent(event)
+    }
+    const hover = (element, y) => {
+      const bounds = vi.spyOn(element.querySelector('.el-tree-node__content'), 'getBoundingClientRect').mockReturnValue({
+        top: 100, bottom: 132, left: 0, right: 300, width: 300, height: 32, x: 0, y: 100,
+      })
+      try { dispatch(element, 'dragover', y) } finally { bounds.mockRestore() }
+    }
+    dispatch(source, 'dragstart', 116)
+    if (priorTargetKey) hover(page.container.querySelector(`[data-key="${find(page.state().treeData, priorTargetKey)._node_key}"]`), 101)
+    const y = position === 'before' ? 101 : position === 'after' ? 131 : 116
+    hover(target, y)
+    if (release === 'Escape') {
+      source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      dataTransfer.dropEffect = 'none'
+    } else if (release) {
+      const outside = page.container.querySelector(release)
+      expect(outside, `release outside tree node: ${release}`).not.toBeNull()
+      dispatch(target, 'dragleave', y)
+      dispatch(outside, 'dragover', 300)
+      dispatch(outside, 'drop', 300)
+    } else dispatch(target, 'drop', y)
+    dispatch(source, 'dragend', y)
+    await settle()
+    return dataTransfer
   }
 
   beforeEach(() => {
     tree = [
-      folder(1, null, [folder(11, 1, [{ ...sourceApi(), folder_id: 11 }]), folder(12, 1),
-        { ...sourceApi(), id: 'api_2', raw_id: 2 }]),
-      folder(2), folder(3),
-      { ...folder(0), id: 'folder_uncategorized', is_virtual: true, name: '未分类', children: [sourceApi()] },
+      folder(1, null, [folder(11, 1, [api(1, 11, [1, 2])]), folder(12, 1), api(2, 1, [3])]),
+      folder(2, null, [api(3, 2, [4])]), folder(3),
+      { ...folder(0), id: 'folder_uncategorized', is_virtual: true, name: '未分类', children: [api(4, null)] },
     ]
   })
 
-  it('only allows real folders to be reordered before or after siblings', async () => {
-    const page = await mountPage()
-    const state = page.state()
-    const root = { data: find(state.treeData, 1) }
-    const sibling = { data: find(state.treeData, 2) }
-    const child = { data: find(state.treeData, 11) }
-    expect(state.allowFolderDrag(root)).toBe(true)
-    expect(state.allowFolderDrop(root, sibling, 'prev')).toBe(true)
-    expect(state.allowFolderDrop(root, sibling, 'next')).toBe(true)
-    expect(state.allowFolderDrop(root, sibling, 'inner')).toBe(false)
-    expect(state.allowFolderDrop(root, child, 'prev')).toBe(false)
-    expect(state.allowFolderDrop(root, root, 'next')).toBe(false)
-    for (const data of [sourceApi(), savedCase(), tree[3], { ...folder(4), raw_id: '4' }]) {
-      expect(state.allowFolderDrag({ data })).toBe(false)
-      expect(state.allowFolderDrop(root, { data }, 'prev')).toBe(false)
+  it('allows folder nesting and cross-parent ordering but rejects cycles and virtual folders', async () => {
+    const page = await mountPage(), state = page.state()
+    for (const type of ['prev', 'next', 'inner']) expect(state.allowFolderDrop(node(page, 'folder_1'), node(page, 'folder_2'), type)).toBe(true)
+    expect(state.allowFolderDrop(node(page, 'folder_11'), node(page, 'folder_2'), 'prev')).toBe(true)
+    for (const key of ['folder_1', 'folder_11', 'folder_12', 'folder_uncategorized', 'api_1', 'api_case_1']) {
+      expect(state.allowFolderDrop(node(page, 'folder_1'), node(page, key), 'inner')).toBe(false)
     }
+    expect(state.allowFolderDrag(node(page, 'folder_uncategorized'))).toBe(false)
+    expect(state.allowFolderDrag({ data: { ...folder(5), raw_id: '5' } })).toBe(false)
+  })
+
+  it('allows API moves across real and uncategorized folders and between other APIs', async () => {
+    const page = await mountPage(), state = page.state(), source = node(page, 'api_1')
+    expect(state.allowFolderDrag(source)).toBe(true)
+    for (const key of ['folder_1', 'folder_2', 'folder_uncategorized']) expect(state.allowFolderDrop(source, node(page, key), 'inner')).toBe(true)
+    for (const type of ['prev', 'next']) expect(state.allowFolderDrop(source, node(page, 'api_3'), type)).toBe(true)
+    expect(state.allowFolderDrop(source, node(page, 'api_3'), 'inner')).toBe(false)
+    expect(state.allowFolderDrop(source, node(page, 'api_case_4'), 'prev')).toBe(false)
+  })
+
+  it('allows cases only within their owning API and refuses legacy detached cases', async () => {
+    const page = await mountPage(), state = page.state(), source = node(page, 'api_case_1')
+    expect(state.allowFolderDrag(source)).toBe(true)
+    for (const type of ['prev', 'next']) expect(state.allowFolderDrop(source, node(page, 'api_case_2'), type)).toBe(true)
+    expect(state.allowFolderDrop(source, node(page, 'api_1'), 'inner')).toBe(true)
+    for (const key of ['api_2', 'api_case_3', 'folder_11', 'folder_uncategorized']) {
+      for (const type of ['prev', 'next', 'inner']) expect(state.allowFolderDrop(source, node(page, key), type)).toBe(false)
+    }
+    expect(state.allowFolderDrag({ data: { ...savedCase(), type: 'case' } })).toBe(false)
     state.loading = true
-    expect(state.allowFolderDrag(root)).toBe(false)
-    expect(state.allowFolderDrop(root, sibling, 'next')).toBe(false)
+    expect(state.allowFolderDrag(source)).toBe(false)
   })
 
-  it('persists all root sibling IDs in order while keeping the virtual group last', async () => {
-    const page = await mountPage()
-    await beginDrop(page, 3, 1).finish()
-    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
-      { type: 'api', parent_id: null, folder_ids: [3, 1, 2] })
-    expect(rootIds(page)).toEqual([3, 1, 2, 0])
-    expect(page.state().treeData.slice(0, 3).map(node => node.sort_order)).toEqual([0, 1, 2])
-    expect(mocks.message.success).toHaveBeenCalledWith('目录顺序已保存')
-    expect(page.state().savingFolderOrder).toBe(false)
+  it('persists root folder order and keeps the virtual group last after reload', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    committed(() => { tree = [tree[2], tree[0], tree[1], tree[3]] })
+    await drag(page, 'folder_3', 'folder_1', 'before')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('folder', 3, 'folder', 1, 'before'))
+    expect(ids(page)).toEqual(['folder_3', 'folder_1', 'folder_2', 'folder_uncategorized'])
+    await page.state().loadTree(); await settle()
+    expect(ids(page)).toEqual(['folder_3', 'folder_1', 'folder_2', 'folder_uncategorized'])
   })
 
-  it('saves only sibling folders under the correct parent and preserves API and case children', async () => {
-    tree[0].children[0].children[0].children.push(savedCase())
-    const page = await mountPage()
-    await beginDrop(page, 12, 11).finish()
-    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
-      { type: 'api', parent_id: 1, folder_ids: [12, 11] })
-    expect(childIds(page)).toEqual(['folder_12', 'folder_11', 'api_2'])
-    expect(find(page.state().treeData, 11).children[0].children[0].type).toBe('api_case')
-    expect(rootIds(page)).toEqual([1, 2, 3, 0])
+  it('drops a folder on another folder as a child and preserves its complete subtree', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    page.state().treeRef.getNode('folder_11').expand()
+    page.state().treeRef.setCurrentKey('folder_11')
+    committed(() => { const source = tree.splice(0, 1)[0]; source.parent_id = 2; tree[0].children.unshift(source) })
+    await drag(page, 'folder_1', 'folder_2')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('folder', 1, 'folder', 2))
+    expect(ids(page, 'folder_2')).toEqual(['folder_1', 'api_3'])
+    expect(find(page.state().treeData, 'folder_1').parent_id).toBe(2)
+    expect(ids(page, 'api_1')).toEqual(['api_case_1', 'api_case_2'])
+    expect(page.state().treeRef.getNode('folder_11').expanded).toBe(true)
+    expect(page.state().treeRef.getCurrentKey()).toBe('folder_11')
   })
 
-  it('does not save a no-op or a cancelled drag', async () => {
-    const page = await mountPage()
-    await beginDrop(page, 2, 3).finish()
+  it('moves a nested folder back to the root by dropping before a root folder', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    committed(() => { const child = tree[0].children.splice(1, 1)[0]; child.parent_id = null; tree.splice(1, 0, child) })
+    await drag(page, 'folder_12', 'folder_2', 'before')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('folder', 12, 'folder', 2, 'before'))
+    expect(ids(page)).toEqual(['folder_1', 'folder_12', 'folder_2', 'folder_3', 'folder_uncategorized'])
+    expect(ids(page, 'folder_1')).toEqual(['folder_11', 'api_2'])
+    expect(find(page.state().treeData, 'folder_12').parent_id).toBeNull()
+  })
+
+  it('moves an API and its cases to another folder without saving unrelated request drafts', async () => {
+    const page = await mountPage('/projects/1?api_id=1', { realTree: true })
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(1))
+    const opened = page.state().activeTab
+    opened.editableApi.body = { unsaved: 'kept' }
+    committed(() => {
+      const source = tree[0].children[0].children.pop()
+      source.folder_id = 2
+      source.children.forEach(item => { item.folder_id = 2 })
+      tree[1].children.push(source)
+    })
+    await drag(page, 'api_1', 'folder_2')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('api', 1, 'folder', 2))
+    expect(ids(page, 'folder_2')).toEqual(['api_3', 'api_1'])
+    expect(ids(page, 'api_1')).toEqual(['api_case_1', 'api_case_2'])
+    expect(page.state().activeTab).toBe(opened)
+    expect(opened.editableApi.body).toEqual({ unsaved: 'kept' })
+    expect(opened.folderId).toBe(2)
+    expect(opened._snapshotFolderId).toBe(2)
+    expect(opened.modified).toBe(true)
+    expect(mocks.api.updateApi).not.toHaveBeenCalled()
+    await page.state().saveApiChanges()
+    expect(mocks.api.updateApi).toHaveBeenCalledWith(1, 1, expect.objectContaining({ folder_id: 2, body: { unsaved: 'kept' } }))
+  })
+
+  it('persists cross-folder API order by dropping before another API', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    committed(() => { const source = tree[0].children[0].children.pop(); source.folder_id = 2; tree[1].children.unshift(source) })
+    await drag(page, 'api_1', 'api_3', 'before')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('api', 1, 'api', 3, 'before'))
+    expect(ids(page, 'folder_2')).toEqual(['api_1', 'api_3'])
+    expect(find(page.state().treeData, 'api_1').folder_id).toBe(2)
+  })
+
+  it('supports moving an API into the virtual uncategorized folder', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    committed(() => { const source = tree[0].children[0].children.pop(); source.folder_id = null; tree[3].children.push(source) })
+    await drag(page, 'api_1', 'folder_uncategorized')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('api', 1, 'folder', null))
+    expect(ids(page, 'folder_uncategorized')).toEqual(['api_4', 'api_1'])
+    expect(find(page.state().treeData, 'api_1').folder_id).toBeNull()
+  })
+
+  it('persists API-case order only within the same owning API', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    committed(() => { tree[0].children[0].children[0].children.reverse() })
+    await drag(page, 'api_case_2', 'api_case_1', 'before')
+    expect(mocks.folders.moveTreeNode).toHaveBeenCalledExactlyOnceWith(1, payload('api_case', 2, 'api_case', 1, 'before'))
+    expect(ids(page, 'api_1')).toEqual(['api_case_2', 'api_case_1'])
+    await page.state().loadTree(); await settle()
+    expect(ids(page, 'api_1')).toEqual(['api_case_2', 'api_case_1'])
+    expect(find(page.state().treeData, 'api_case_2').api_id).toBe(1)
+  })
+
+  it.each(['api_2', 'api_case_3', 'folder_2'])('leaves a case untouched when released on %s after hovering over a valid sibling', async target => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    const original = JSON.stringify(page.state().treeData)
+    await drag(page, 'api_case_2', target, 'inner', 'api_case_1')
+    expect(mocks.folders.moveTreeNode).not.toHaveBeenCalled()
     expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
-    expect(rootIds(page)).toEqual([1, 2, 3, 0])
-    expect(page.state().savingFolderOrder).toBe(false)
-    const source = { data: find(page.state().treeData, 3) }
-    const target = { data: find(page.state().treeData, 1) }
+    expect(JSON.stringify(page.state().treeData)).toBe(original)
+    expect(mocks.api.updateApiCase).not.toHaveBeenCalled()
+  })
+
+  it.each(['.tree-container', '[data-is-case]', 'Escape'])('cancels a case drag on %s after a valid sibling hover without using the stale drop target', async release => {
+    const page = await mountPage('/projects/1?api_id=1', { realTree: true })
+    await vi.waitFor(() => expect(page.state().activeTab?.rawId).toBe(1))
+    const original = JSON.stringify(page.state().treeData)
+    const originalServer = JSON.stringify(tree)
+    await drag(page, 'api_case_2', 'api_case_1', 'before', null, release)
+    expect(mocks.folders.moveTreeNode).not.toHaveBeenCalled()
+    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
+    expect(mocks.api.updateApiCase).not.toHaveBeenCalled()
+    expect(JSON.stringify(page.state().treeData)).toBe(original)
+    expect(JSON.stringify(tree)).toBe(originalServer)
+  })
+
+  it('does not persist a cancelled drag', async () => {
+    const page = await mountPage(), source = node(page, 'folder_3')
+    const original = JSON.stringify(page.state().treeData)
     page.state().handleFolderDragStart(source)
     page.state().handleFolderDragEnd(source, null, 'none')
-    await page.state().handleFolderDrop(source, target, 'before')
-    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
-    expect(mocks.message.success).not.toHaveBeenCalled()
+    await page.state().handleFolderDrop(source, node(page, 'folder_1'), 'before')
+    expect(mocks.folders.moveTreeNode).not.toHaveBeenCalled()
+    expect(JSON.stringify(page.state().treeData)).toBe(original)
   })
 
-  it('rejects an incomplete sibling list without saving partial order', async () => {
-    const page = await mountPage()
-    const drop = beginDrop(page, 3, 1)
-    drop.dropNode.parent.childNodes = drop.dropNode.parent.childNodes.filter(node => node.data.raw_id !== 2)
-    await drop.finish()
-    expect(mocks.folders.reorderFolders).not.toHaveBeenCalled()
-    expect(rootIds(page)).toEqual([1, 2, 3, 0])
-  })
-
-  it('locks dragging until the write completes and defers refresh to the saved order', async () => {
-    const page = await mountPage()
-    const pending = deferred()
-    mocks.folders.reorderFolders.mockReturnValueOnce(pending.promise)
-    const saving = beginDrop(page, 3, 1).finish()
-    await settle()
-    const state = page.state()
-    expect(state.savingFolderOrder).toBe(true)
-    expect(state.allowFolderDrag({ data: find(state.treeData, 2) })).toBe(false)
+  it('locks dragging and waits for the write before a queued authoritative refresh', async () => {
+    const page = await mountPage('/projects/1', { realTree: true }), pending = deferred()
+    mocks.folders.moveTreeNode.mockReturnValueOnce(pending.promise)
+    await drag(page, 'folder_3', 'folder_1', 'before')
+    expect(page.state().savingFolderOrder).toBe(true)
+    expect(page.state().allowFolderDrag(node(page, 'api_1'))).toBe(false)
     expect(page.container.querySelector('.tree-container').getAttribute('aria-busy')).toBe('true')
     mocks.folders.getFolderTree.mockClear()
-    expect(await state.loadTree()).toBe(false)
+    expect(await page.state().loadTree()).toBe(false)
     expect(mocks.folders.getFolderTree).not.toHaveBeenCalled()
     tree = [tree[2], tree[0], tree[1], tree[3]]
-    pending.resolve({ code: 0 })
-    await saving; await settle()
-    expect(state.savingFolderOrder).toBe(false)
-    expect(state.allowFolderDrag({ data: find(state.treeData, 2) })).toBe(true)
-    expect(mocks.folders.getFolderTree).toHaveBeenCalledExactlyOnceWith(1)
-    expect(rootIds(page)).toEqual([3, 1, 2, 0])
-  })
-
-  it('restores the original order after a failed write and allows retry', async () => {
-    const page = await mountPage()
-    mocks.folders.reorderFolders.mockRejectedValueOnce(new Error('Database unavailable'))
-    await beginDrop(page, 3, 1).finish()
-    expect(rootIds(page)).toEqual([1, 2, 3, 0])
-    expect(mocks.message.error).toHaveBeenCalledWith('目录排序保存失败，已恢复原顺序，请重试')
-    expect(mocks.message.success).not.toHaveBeenCalled()
-    expect(page.state().savingFolderOrder).toBe(false)
-    await beginDrop(page, 2, 3, 'after').finish()
-    expect(mocks.folders.reorderFolders).toHaveBeenLastCalledWith(1,
-      { type: 'api', parent_id: null, folder_ids: [1, 3, 2] })
-    expect(rootIds(page)).toEqual([1, 3, 2, 0])
-  })
-
-  it('reloads the database tree after a sibling conflict instead of hiding concurrent additions', async () => {
-    const page = await mountPage()
-    tree.unshift(folder(4))
-    mocks.folders.reorderFolders.mockRejectedValueOnce({ response: { status: 409 } })
-    mocks.folders.getFolderTree.mockClear()
-    await beginDrop(page, 3, 1).finish()
-    expect(mocks.folders.getFolderTree).toHaveBeenCalledExactlyOnceWith(1)
-    expect(rootIds(page)).toEqual([4, 1, 2, 3, 0])
-    expect(mocks.message.warning).toHaveBeenCalledWith('目录已发生变化，已刷新，请重新排序')
-    expect(mocks.message.success).not.toHaveBeenCalled()
-    expect(page.state().savingFolderOrder).toBe(false)
-  })
-
-  it.each(['resolve', 'reject'])('does not notify a disposed page when a pending write %ss', async outcome => {
-    const page = await mountPage()
-    const pending = deferred()
-    mocks.folders.reorderFolders.mockReturnValueOnce(pending.promise)
-    const saving = beginDrop(page, 3, 1).finish()
+    pending.resolve({ code: 0, data: { changed: true } })
     await settle()
+    expect(page.state().savingFolderOrder).toBe(false)
+    expect(ids(page)).toEqual(['folder_3', 'folder_1', 'folder_2', 'folder_uncategorized'])
+    expect(mocks.folders.getFolderTree).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it('restores the whole subtree on a failed cross-parent move and permits a retry', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    const original = JSON.stringify(page.state().treeData)
+    mocks.folders.moveTreeNode.mockRejectedValueOnce(new Error('Database unavailable'))
+    await drag(page, 'folder_1', 'folder_2')
+    expect(JSON.stringify(page.state().treeData)).toBe(original)
+    expect(mocks.message.error).toHaveBeenCalled()
+    expect(mocks.message.success).not.toHaveBeenCalled()
+    expect(page.state().savingFolderOrder).toBe(false)
+    committed(() => { const source = tree.splice(0, 1)[0]; source.parent_id = 2; tree[0].children.unshift(source) })
+    await drag(page, 'folder_1', 'folder_2')
+    expect(ids(page, 'folder_2')).toEqual(['folder_1', 'api_3'])
+  })
+
+  it('reloads authoritative state for a server-side no-op instead of keeping an optimistic move', async () => {
+    const page = await mountPage('/projects/1', { realTree: true })
+    const original = JSON.stringify(page.state().treeData)
+    mocks.folders.moveTreeNode.mockResolvedValueOnce({ code: 0, data: { changed: false } })
+    await drag(page, 'folder_1', 'folder_2')
+    expect(JSON.stringify(page.state().treeData)).toBe(original)
+    expect(mocks.message.success).not.toHaveBeenCalled()
+  })
+
+  it.each(['resolve', 'reject'])('does not notify a disposed page when a pending move %ss', async outcome => {
+    const page = await mountPage('/projects/1', { realTree: true }), pending = deferred()
+    mocks.folders.moveTreeNode.mockReturnValueOnce(pending.promise)
+    await drag(page, 'folder_3', 'folder_1', 'before')
     page.unmount()
-    pending[outcome](outcome === 'resolve' ? { code: 0 } : new Error('Late failure'))
-    await saving; await settle()
+    pending[outcome](outcome === 'resolve' ? { code: 0, data: { changed: true } } : new Error('Late failure'))
+    await settle()
     expect(mocks.message.success).not.toHaveBeenCalled()
     expect(mocks.message.error).not.toHaveBeenCalled()
-  })
-
-  it('uses actual ElTree drag events and preserves expanded and selected descendants after save and refresh', async () => {
-    const page = await mountPage('/projects/1', { realTree: true })
-    const state = page.state()
-    state.treeRef.getNode('folder_1').expand()
-    state.treeRef.getNode('folder_11').expand()
-    state.treeRef.setCurrentKey('folder_11')
-    await settle()
-    mocks.folders.reorderFolders.mockImplementationOnce(async () => {
-      tree = [tree[1], tree[2], tree[0], tree[3]]
-      return { code: 0 }
-    })
-    const source = page.container.querySelector('[data-key="folder_1"]')
-    const target = page.container.querySelector('[data-key="folder_3"]')
-    const content = target.querySelector('.el-tree-node__content')
-    const bounds = vi.spyOn(content, 'getBoundingClientRect').mockReturnValue({
-      top: 100, bottom: 132, left: 0, right: 300, width: 300, height: 32, x: 0, y: 100,
-    })
-    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
-    const dispatch = (element, type, clientY = 131) => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY })
-      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
-      element.dispatchEvent(event)
-    }
-    try {
-      dispatch(source, 'dragstart')
-      dispatch(target, 'dragover')
-      dispatch(target, 'drop')
-      dispatch(source, 'dragend')
-      await settle()
-    } finally { bounds.mockRestore() }
-    expect(dataTransfer.setData).toHaveBeenCalled()
-    expect(mocks.folders.reorderFolders).toHaveBeenCalledExactlyOnceWith(1,
-      { type: 'api', parent_id: null, folder_ids: [2, 3, 1] })
-    expect(rootIds(page)).toEqual([2, 3, 1, 0])
-    expect(state.treeRef.getNode('folder_1').expanded).toBe(true)
-    expect(state.treeRef.getNode('folder_11').expanded).toBe(true)
-    expect(state.treeRef.getCurrentKey()).toBe('folder_11')
-    await state.loadTree(); await settle()
-    expect(rootIds(page)).toEqual([2, 3, 1, 0])
-    expect(state.treeRef.getNode('folder_1').expanded).toBe(true)
-    expect(state.treeRef.getNode('folder_11').expanded).toBe(true)
-    expect(state.treeRef.getCurrentKey()).toBe('folder_11')
   })
 })

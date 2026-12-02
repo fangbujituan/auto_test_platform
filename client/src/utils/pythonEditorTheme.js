@@ -13,27 +13,27 @@ const pythonColors = HighlightStyle.define([
 ])
 
 export const pythonEditorTheme = EditorView.theme({
-  '&': { color: '#17212f', backgroundColor: '#fcfcfd', width: '100%', minHeight: '260px' },
+  '&': { color: 'var(--el-text-color-primary)', backgroundColor: 'var(--el-bg-color)', width: '100%', minHeight: '260px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': {
     fontFamily: "'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace",
     fontSize: '12px', lineHeight: '20px', overflow: 'auto',
   },
-  '.cm-content': { minHeight: '260px', padding: '16px 20px 20px 12px', caretColor: '#2563eb' },
+  '.cm-content': { minHeight: '260px', padding: '16px 20px 20px 12px', caretColor: 'var(--app-accent-text, var(--el-color-primary))' },
   '.cm-line': { padding: '0 4px' },
-  '.cm-gutters': { backgroundColor: '#f6f8fb', borderRight: '1px solid #e8edf3', color: '#70829b' },
+  '.cm-gutters': { backgroundColor: 'var(--el-fill-color-lighter)', borderRight: '1px solid var(--el-border-color-lighter)', color: 'var(--el-text-color-secondary)' },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '44px', padding: '0 12px 0 8px', fontSize: '11px' },
-  '.cm-activeLine': { backgroundColor: '#edf3fb' },
-  '.cm-activeLineGutter': { color: '#2459a6', backgroundColor: '#e8effa', fontWeight: '600' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: '#d5e5fc' },
-  '.cm-cursor': { borderLeft: '2px solid #2563eb' },
-  '.cm-matchingBracket': { backgroundColor: '#dceaff', outline: '1px solid #a8c7f0' },
-  '.cm-placeholder': { color: '#8c98aa' },
-  '.code-python-keyword': { color: '#1549d8' },
-  '.code-python-string': { color: '#b42318' },
-  '.code-python-comment': { color: '#238027' },
-  '.code-python-number': { color: '#7c3aad' },
-  '.code-python-name': { color: '#17212f' },
+  '.cm-activeLine': { backgroundColor: 'var(--el-fill-color-light)' },
+  '.cm-activeLineGutter': { color: 'var(--app-accent-text, var(--el-color-primary))', backgroundColor: 'var(--el-color-primary-light-9)', fontWeight: '600' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--el-color-primary) 20%, transparent)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeft: '2px solid var(--app-accent-text, var(--el-color-primary))' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--el-color-primary-light-9)', outline: '1px solid var(--el-color-primary-light-7)' },
+  '.cm-placeholder': { color: 'var(--el-text-color-placeholder)' },
+  '.code-python-keyword': { color: 'light-dark(#1549d8, #82aaff)' },
+  '.code-python-string': { color: 'light-dark(#b42318, #f48771)' },
+  '.code-python-comment': { color: 'light-dark(#238027, #8dc58a)' },
+  '.code-python-number': { color: 'light-dark(#7c3aad, #c792ea)' },
+  '.code-python-name': { color: 'var(--el-text-color-primary)' },
 })
 
 export const pythonEditorExtensions = () => [

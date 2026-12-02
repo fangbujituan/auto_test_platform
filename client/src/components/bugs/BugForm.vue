@@ -86,5 +86,22 @@ onBeforeUnmount(()=>{disposed=true;requirementSequence++;const editor=editorRef.
 defineExpose({validate,resetEditorState,getCleanDescription:()=>cleanRequirementHtml(props.modelValue.description)})
 </script>
 <style scoped>
-.bug-form{--el-color-primary:#3370ff}.bug-form section+section{margin-top:26px}.bug-form h3{margin:0 0 16px;color:#1f2329;font-size:15px}.attribute-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 20px}.bug-form :deep(.el-form-item__label){font-size:13px;color:#646a73}.bug-form :deep(.el-select),.bug-form :deep(.el-date-editor){width:100%}.description-editor{width:100%;border:1px solid #dcdfe6;border-radius:8px;overflow:hidden;line-height:1.6}.description-toolbar{border-bottom:1px solid #eef0f3}.description-content{height:320px;overflow-y:hidden}.description-editor:focus-within{border-color:#3370ff}.field-error{margin:6px 0 0;color:#e5484d;font-size:12px}@media(max-width:600px){.attribute-grid{grid-template-columns:1fr}}
+.bug-form section+section{margin-top:26px}.bug-form h3{margin:0 0 16px;color:var(--el-text-color-primary);font-size:15px}.attribute-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 20px}.bug-form :deep(.el-form-item__label){font-size:13px;color:var(--el-text-color-regular)}.bug-form :deep(.el-select),.bug-form :deep(.el-date-editor){width:100%}.description-editor{
+  --w-e-textarea-bg-color: var(--el-bg-color);
+  --w-e-textarea-color: var(--el-text-color-primary);
+  --w-e-textarea-border-color: var(--el-border-color);
+  --w-e-textarea-slight-border-color: var(--el-border-color-light);
+  --w-e-textarea-slight-color: var(--el-text-color-placeholder);
+  --w-e-textarea-slight-bg-color: var(--el-fill-color-light);
+  --w-e-textarea-selected-border-color: var(--el-color-primary);
+  --w-e-textarea-handler-bg-color: var(--el-color-primary);
+  --w-e-toolbar-color: var(--el-text-color-regular);
+  --w-e-toolbar-bg-color: var(--el-bg-color);
+  --w-e-toolbar-active-color: var(--app-accent-text, var(--el-color-primary));
+  --w-e-toolbar-active-bg-color: var(--el-fill-color);
+  --w-e-toolbar-disabled-color: var(--el-text-color-placeholder);
+  --w-e-toolbar-border-color: var(--el-border-color);
+  --w-e-modal-button-bg-color: var(--el-fill-color-light);
+  --w-e-modal-button-border-color: var(--el-border-color);
+width:100%;border:1px solid var(--el-border-color);border-radius:8px;overflow:hidden;line-height:1.6}.description-toolbar{border-bottom:1px solid var(--el-border-color-lighter)}.description-content{height:320px;overflow-y:hidden}.description-editor:focus-within{border-color:var(--el-color-primary)}.field-error{margin:6px 0 0;color:var(--el-color-danger);font-size:12px}@media(max-width:600px){.attribute-grid{grid-template-columns:1fr}}
 </style>

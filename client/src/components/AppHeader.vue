@@ -279,7 +279,7 @@ const handleLogout = async () => {
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
   transition: all 0.3s;
 }
 

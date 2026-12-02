@@ -6,7 +6,7 @@ import { tags } from '@lezer/highlight'
 
 // Request and response JSON share the same palette and spacing.
 export const codeEditorTheme = EditorView.theme({
-  '&': { height: '100%', width: '100%', color: '#24292f', backgroundColor: '#fff' },
+  '&': { height: '100%', width: '100%', color: 'var(--el-text-color-primary)', backgroundColor: 'var(--el-bg-color)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': {
     overflow: 'auto',
@@ -14,17 +14,17 @@ export const codeEditorTheme = EditorView.theme({
     fontSize: '13px',
     lineHeight: '22px'
   },
-  '.cm-content': { padding: '14px 52px 14px 16px', caretColor: '#24292f' },
+  '.cm-content': { padding: '14px 52px 14px 16px', caretColor: 'var(--app-accent-text, var(--el-color-primary))' },
   '.cm-line': { padding: '0' },
-  '.code-json-key': { color: '#a31515' },
-  '.code-json-string, .code-json-literal': { color: '#0451a5' },
-  '.code-json-number': { color: '#098658' },
-  '.code-json-punctuation': { color: '#24292f' },
+  '.code-json-key': { color: 'light-dark(#a31515, #f48771)' },
+  '.code-json-string, .code-json-literal': { color: 'light-dark(#0451a5, #9cdcfe)' },
+  '.code-json-number': { color: 'light-dark(#098658, #b5cea8)' },
+  '.code-json-punctuation': { color: 'var(--el-text-color-primary)' },
   '.cm-indent-guide': { backgroundRepeat: 'no-repeat', backgroundPosition: 'left top' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: '#dceafe' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#24292f' },
-  '.cm-placeholder': { color: '#9ca3af' },
-  '.cm-matchingBracket': { backgroundColor: '#edf3fb', outline: '1px solid #d6e4f5' }
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--el-color-primary) 20%, transparent)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--app-accent-text, var(--el-color-primary))' },
+  '.cm-placeholder': { color: 'var(--el-text-color-placeholder)' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--el-color-primary-light-9)', outline: '1px solid var(--el-color-primary-light-7)' }
 })
 
 const jsonHighlightStyle = HighlightStyle.define([
@@ -49,7 +49,7 @@ function buildIndentGuides(view) {
           lines.push(Decoration.line({
             class: 'cm-indent-guide',
             attributes: {
-              style: `background-image: repeating-linear-gradient(to right, #d8dde5 0, #d8dde5 1px, transparent 1px, transparent 2ch); background-size: ${columns}ch 100%;`
+              style: `background-image: repeating-linear-gradient(to right, var(--el-border-color) 0, var(--el-border-color) 1px, transparent 1px, transparent 2ch); background-size: ${columns}ch 100%;`
             }
           }).range(line.from))
         }

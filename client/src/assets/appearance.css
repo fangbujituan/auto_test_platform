@@ -1,0 +1,44 @@
+/* Shared product colors. Component-specific status and syntax colors stay semantic. */
+body { color: var(--el-text-color-primary); background-color: var(--el-bg-color-page); }
+.el-button:not(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger, .el-button--info) {
+  --el-button-hover-text-color: var(--app-accent-text);
+  --el-button-active-text-color: var(--app-accent-text);
+}
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  --el-button-text-color: var(--app-primary-contrast);
+  --el-button-hover-text-color: var(--app-primary-contrast);
+  --el-button-active-text-color: var(--app-primary-contrast);
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-hover-bg-color: var(--app-primary-hover);
+  --el-button-active-bg-color: var(--app-primary-active);
+  --el-button-hover-border-color: var(--app-primary-hover);
+  --el-button-active-border-color: var(--app-primary-active);
+  --el-button-disabled-text-color: color-mix(in srgb, var(--app-primary-contrast) 65%, var(--el-color-primary-light-5));
+}
+.el-button--primary.is-plain {
+  --el-button-text-color: var(--app-accent-text);
+  --el-button-hover-text-color: var(--app-primary-contrast);
+  --el-button-active-text-color: var(--app-primary-contrast);
+  --el-button-hover-bg-color: var(--el-color-primary);
+  --el-button-active-bg-color: var(--app-primary-active);
+}
+.el-button--primary.is-text, .el-button--primary.is-link {
+  --el-button-text-color: var(--app-accent-text);
+  --el-button-hover-text-color: var(--app-accent-text);
+  --el-button-active-text-color: var(--app-accent-text);
+  --el-button-hover-link-text-color: var(--app-accent-text);
+  --el-button-active-color: var(--app-accent-text);
+}
+.el-menu { --el-menu-active-color: var(--app-accent-text); }
+.el-link.el-link--primary { --el-link-text-color: var(--app-accent-text); --el-link-hover-text-color: var(--app-accent-text); }
+.el-checkbox { --el-checkbox-checked-icon-color: var(--app-primary-contrast); }
+.el-radio__input.is-checked .el-radio__inner::after { background-color: var(--app-primary-contrast); }
+.el-radio-button { --el-radio-button-checked-text-color: var(--app-primary-contrast); }
+.el-radio-button__inner:hover { color: var(--app-accent-text); }
+.el-tabs__item.is-active:not(.is-disabled), .el-tabs__item:not(.is-disabled):hover, .el-radio__input.is-checked+.el-radio__label, .el-checkbox__input.is-checked+.el-checkbox__label { color: var(--app-accent-text); }
+.el-select-dropdown__item.is-selected:not(.is-disabled) { color: var(--app-accent-text); }
+.el-select-dropdown.is-multiple .el-select-dropdown__item.is-selected:not(.is-disabled)::after { background-color: var(--app-accent-text); }
+.el-pagination { --el-pagination-hover-color: var(--app-accent-text); }
+.el-pagination.is-background .el-pager li.is-active:not(.is-disabled),
+.el-pagination.is-background .btn-prev.is-active:not(.is-disabled):not(:disabled),
+.el-pagination.is-background .btn-next.is-active:not(.is-disabled):not(:disabled) { color: var(--app-primary-contrast); }

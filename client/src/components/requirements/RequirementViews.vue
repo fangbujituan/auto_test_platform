@@ -92,5 +92,5 @@ watch(() => props.selectedId, id => { if (id && id !== appliedId && active.value
 onBeforeUnmount(() => { disposed = true; sequence++ })
 </script>
 <style scoped>
-.saved-views{padding:12px 20px;border-bottom:1px solid #e5e6eb}.view-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.view-controls>.el-select{width:240px}.draft-label{font-size:12px;color:#986400}.view-error{margin:8px 0 0;color:#b83832;font-size:12px}.view-help{font-size:12px;color:#646a73;line-height:1.7;margin:0 0 12px}.view-controls .el-button{margin:0}
+.saved-views{padding:12px 20px;border-bottom:1px solid var(--el-border-color-light)}.view-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.view-controls>.el-select{width:240px}.draft-label{font-size:12px;color:var(--el-color-warning)}.view-error{margin:8px 0 0;color:var(--el-color-danger);font-size:12px}.view-help{font-size:12px;color:var(--el-text-color-regular);line-height:1.7;margin:0 0 12px}.view-controls .el-button{margin:0}
 </style>

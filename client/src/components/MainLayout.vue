@@ -53,13 +53,13 @@ defineProps({ showProjectSwitcher: { type: Boolean, default: true } })
 }
 
 .footer-content a {
-  color: var(--el-color-primary);
+  color: var(--app-accent-text);
   text-decoration: none;
   transition: color 0.3s;
 }
 
 .footer-content a:hover {
-  color: var(--el-color-primary-light-3);
+  text-decoration: underline;
 }
 
 .license-icon {

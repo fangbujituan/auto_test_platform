@@ -142,7 +142,7 @@ const methodTagType = (method) => {
   font-size: 13px;
 }
 .footer-tip .num {
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
   font-weight: 600;
   margin: 0 4px;
 }

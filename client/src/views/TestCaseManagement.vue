@@ -185,7 +185,7 @@
         <div v-if="!currentCase" class="empty-state">
           <el-empty description="请选择一个用例查看详情" :image-size="120">
             <template #image>
-              <el-icon :size="120" color="#909399"><Document /></el-icon>
+              <el-icon :size="120" color="var(--el-text-color-placeholder)"><Document /></el-icon>
             </template>
           </el-empty>
         </div>
@@ -1147,7 +1147,7 @@ const getPriorityType = (priority) => {
 }
 
 .action-icon:hover {
-  color: var(--el-color-primary);
+  color: var(--app-accent-text);
 }
 
 /* 右侧面板 */
@@ -1176,8 +1176,8 @@ const getPriorityType = (priority) => {
 .detail-header {
   padding: 20px;
   border-bottom: 1px solid var(--el-border-color-light);
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-primary);
 }
 
 .detail-title {
@@ -1199,17 +1199,6 @@ const getPriorityType = (priority) => {
 .detail-actions {
   display: flex;
   gap: 10px;
-}
-
-.detail-actions .el-button {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: white;
-}
-
-.detail-actions .el-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  border-color: rgba(255, 255, 255, 0.5);
 }
 
 .detail-content {
@@ -1268,8 +1257,8 @@ const getPriorityType = (priority) => {
 }
 
 :deep(.el-tree-node.is-current > .el-tree-node__content) {
-  background-color: #e6f7ff;
-  color: var(--el-color-primary);
+  background-color: var(--el-color-primary-light-9);
+  color: var(--app-accent-text);
 }
 
 /* 描述列表样式 */

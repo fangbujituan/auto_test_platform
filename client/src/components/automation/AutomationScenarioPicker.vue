@@ -53,7 +53,7 @@ function confirm() { if (selected.value && !excluded(selected.value) && !props.s
 onUnmounted(() => { clearTimeout(timer); generation += 1 })
 </script>
 <style scoped>
-.scenario-picker { display: flex; flex-direction: column; gap: 14px; --el-color-primary: #8b6cef; --el-color-primary-light-9: color-mix(in srgb, #8b6cef 9%, var(--el-bg-color)); }
+.scenario-picker { display: flex; flex-direction: column; gap: 14px; }
 .picker-description { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.7; }
 .scenario-name { display: flex; align-items: center; gap: 8px; }
 .scenario-description { color: var(--el-text-color-secondary); margin: 4px 0 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

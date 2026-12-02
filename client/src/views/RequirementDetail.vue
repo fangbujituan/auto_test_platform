@@ -139,11 +139,11 @@ onBeforeUnmount(() => { disposed = true; optionsSequence += 1 })
 
 <style scoped>
 .requirement-layout { display: flex; height: 100%; overflow: hidden; }
-.standalone-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: #fff; }
-.standalone-header { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 12px 24px; border-bottom: 1px solid #e5e6eb; box-sizing: border-box; }
-.standalone-header .el-button { flex-shrink: 0; color: #646a73; }
-.standalone-header h1 { margin: 0; color: #1f2329; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.requirement-number { color: #8f959e; font-size: 13px; white-space: nowrap; }
+.standalone-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--el-bg-color); }
+.standalone-header { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 12px 24px; border-bottom: 1px solid var(--el-border-color-light); box-sizing: border-box; }
+.standalone-header .el-button { flex-shrink: 0; color: var(--el-text-color-regular); }
+.standalone-header h1 { margin: 0; color: var(--el-text-color-primary); font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.requirement-number { color: var(--el-text-color-secondary); font-size: 13px; white-space: nowrap; }
 .header-badges { display: flex; flex-shrink: 0; gap: 8px; margin-left: auto; }
 .standalone-loading { padding: 32px; }
 .standalone-detail > :deep(.requirement-detail-content) { flex: 1; height: auto; }

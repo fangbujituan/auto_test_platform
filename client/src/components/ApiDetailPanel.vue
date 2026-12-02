@@ -667,7 +667,7 @@ defineExpose({ resetEditors })
 }
 
 .url-container:focus-within {
-  border-color: #409eff;
+  border-color: var(--el-color-primary);
 }
 
 .method-select {
@@ -698,7 +698,7 @@ defineExpose({ resetEditors })
 .url-divider {
   width: 1px;
   height: 20px;
-  background: #dcdfe6;
+  background: var(--el-border-color);
   flex-shrink: 0;
 }
 
@@ -714,7 +714,7 @@ defineExpose({ resetEditors })
 }
 
 .url-segment::placeholder {
-  color: #c0c4cc;
+  color: var(--el-text-color-placeholder);
 }
 
 .base-url {
@@ -743,7 +743,7 @@ defineExpose({ resetEditors })
 :deep(.prefix-url-select .el-input__inner) {
   font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
-  color: #409eff;
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .prefix-url-select :deep(.el-select__selected-item) {
@@ -758,7 +758,7 @@ defineExpose({ resetEditors })
 
 .prefix-url-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
@@ -773,12 +773,12 @@ defineExpose({ resetEditors })
 .prefix-url-value {
   font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
-  color: #303133;
+  color: var(--el-text-color-primary);
 }
 
 .prefix-url-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -837,11 +837,11 @@ defineExpose({ resetEditors })
 
 :deep(.folder-select .el-input__inner) {
   font-size: 14px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
 
 :deep(.folder-select .el-input__prefix .el-icon) {
-  color: #409eff;
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 /* 接口名：去掉下划线，纯文本风格 */
@@ -853,23 +853,23 @@ defineExpose({ resetEditors })
 }
 
 :deep(.api-name-input .el-input__wrapper:hover) {
-  background: #f5f7fa;
+  background: var(--el-fill-color-light);
   border-radius: 4px;
 }
 
 :deep(.api-name-input .el-input__wrapper.is-focus) {
-  background: #f5f7fa;
+  background: var(--el-fill-color-light);
   border-radius: 4px;
 }
 
 :deep(.api-name-input .el-input__inner) {
   font-size: 18px;
   font-weight: 700;
-  color: #303133;
+  color: var(--el-text-color-primary);
 }
 
 .meta-separator {
-  color: #dcdfe6;
+  color: var(--el-border-color);
   font-size: 14px;
   user-select: none;
 }
@@ -879,13 +879,13 @@ defineExpose({ resetEditors })
   align-items: center;
   gap: 3px;
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
 }
 
 .meta-info .el-icon {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
 }
 
 .api-draft-hint {
@@ -921,29 +921,29 @@ defineExpose({ resetEditors })
 }
 
 .status-badge.status-enabled {
-  color: #67c23a;
+  color: var(--el-color-success);
   background: transparent;
 }
 
 .status-badge.status-enabled .status-indicator {
-  background: #67c23a;
+  background: var(--el-color-success);
 }
 
 .status-badge.status-enabled:hover {
-  background: #e1f3d8;
+  background: var(--el-color-success-light-9);
 }
 
 .status-badge.status-disabled {
-  color: #f56c6c;
+  color: var(--el-color-danger);
   background: transparent;
 }
 
 .status-badge.status-disabled .status-indicator {
-  background: #f56c6c;
+  background: var(--el-color-danger);
 }
 
 .status-badge.status-disabled:hover {
-  background: #fde2e2;
+  background: var(--el-color-danger-light-9);
 }
 
 .api-desc-line { flex-shrink: 0; }
@@ -959,7 +959,7 @@ defineExpose({ resetEditors })
 
 .desc-arrow {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   transition: transform 0.2s;
   flex-shrink: 0;
 }
@@ -970,7 +970,7 @@ defineExpose({ resetEditors })
 
 .desc-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--el-text-color-secondary);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -984,11 +984,11 @@ defineExpose({ resetEditors })
 }
 
 .method-option { font-size: 14px; font-weight: 400; }
-.method-get { color: #67c23a; }
+.method-get { color: var(--el-color-success); }
 .method-post { color: #409eff; }
 .method-put { color: #e6a23c; }
-.method-delete { color: #f56c6c; }
-.method-patch { color: #909399; }
+.method-delete { color: var(--el-color-danger); }
+.method-patch { color: var(--el-text-color-secondary); }
 
 :deep(.method-select .el-input__inner),
 :deep(.method-select .el-select__selected-item),
@@ -996,7 +996,7 @@ defineExpose({ resetEditors })
 
 :deep(.method-select-get .el-input__inner),
 :deep(.method-select-get .el-select__selected-item),
-:deep(.method-select-get .el-select__placeholder) { color: #67c23a !important; }
+:deep(.method-select-get .el-select__placeholder) { color: var(--el-color-success) !important; }
 
 :deep(.method-select-post .el-input__inner),
 :deep(.method-select-post .el-select__selected-item),
@@ -1008,11 +1008,11 @@ defineExpose({ resetEditors })
 
 :deep(.method-select-delete .el-input__inner),
 :deep(.method-select-delete .el-select__selected-item),
-:deep(.method-select-delete .el-select__placeholder) { color: #f56c6c !important; }
+:deep(.method-select-delete .el-select__placeholder) { color: var(--el-color-danger) !important; }
 
 :deep(.method-select-patch .el-input__inner),
 :deep(.method-select-patch .el-select__selected-item),
-:deep(.method-select-patch .el-select__placeholder) { color: #909399 !important; }
+:deep(.method-select-patch .el-select__placeholder) { color: var(--el-text-color-secondary) !important; }
 
 .api-params-section {
   min-height: 120px; display: flex; flex-direction: column;
@@ -1039,7 +1039,7 @@ defineExpose({ resetEditors })
 
 .request-tabs :deep(.el-tabs__item.is-active),
 .response-tabs :deep(.el-tabs__item.is-active) {
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
   font-weight: 500;
 }
 
@@ -1063,13 +1063,13 @@ defineExpose({ resetEditors })
 
 .resize-handle:hover .resize-handle-bar,
 .resize-handle:active .resize-handle-bar {
-  background: #a5abb4;
+  background: var(--el-border-color-darker);
 }
 
 .resize-handle-bar {
   width: 100%;
   height: 4px;
-  background: #c9cdd3;
+  background: var(--el-border-color);
   transition: background-color 0.2s;
 }
 
@@ -1128,7 +1128,7 @@ defineExpose({ resetEditors })
 .info-url {
   font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
   font-size: 13px;
-  color: #303133;
+  color: var(--el-text-color-primary);
   word-break: break-all;
 }
 
@@ -1139,7 +1139,7 @@ defineExpose({ resetEditors })
 .info-block-title {
   font-size: 14px;
   font-weight: 500;
-  color: #606266;
+  color: var(--el-text-color-regular);
   margin-bottom: 6px;
 }
 
@@ -1154,14 +1154,14 @@ defineExpose({ resetEditors })
   outline: none;
   flex-shrink: 0;
   /* 玻璃底色 */
-  background: linear-gradient(135deg, #409eff, #79bbff);
+  background: linear-gradient(135deg, var(--el-color-primary), var(--app-primary-hover, var(--el-color-primary)));
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   /* 内发光边框 */
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.45),
     inset 0 -1px 1px rgba(0, 0, 0, 0.08),
-    0 2px 8px rgba(60, 130, 246, 0.30),
+    0 2px 8px color-mix(in srgb, var(--el-color-primary) 30%, transparent),
     0 0 0 0.5px rgba(255, 255, 255, 0.25);
   transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   overflow: hidden;
@@ -1184,14 +1184,14 @@ defineExpose({ resetEditors })
   border-radius: 50%;
 }
 
-/* 上半部分光泽 */
+/* 边缘光泽不覆盖按钮文字，保留主题前景与背景的对比度。 */
 .glass-send-btn::after {
   content: '';
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 50%;
+  height: 4px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 100%);
   border-radius: 12px 12px 0 0;
   pointer-events: none;
@@ -1205,29 +1205,29 @@ defineExpose({ resetEditors })
   gap: 6px;
   font-size: 14px;
   font-weight: 600;
-  color: #fff;
+  color: var(--app-primary-contrast, #fff);
   letter-spacing: 0.3px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 /* Hover */
 .glass-send-btn:hover {
-  background: linear-gradient(135deg, #53a8ff, #8cc5ff);
+  background: linear-gradient(135deg, var(--app-primary-hover, var(--el-color-primary)), var(--app-primary-active, var(--el-color-primary)));
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.50),
     inset 0 -1px 1px rgba(0, 0, 0, 0.08),
-    0 4px 16px rgba(60, 130, 246, 0.40),
+    0 4px 16px color-mix(in srgb, var(--el-color-primary) 40%, transparent),
     0 0 0 0.5px rgba(255, 255, 255, 0.30);
   transform: translateY(-0.5px);
 }
 
 /* Active / Press */
 .glass-send-btn:active {
-  background: linear-gradient(135deg, #337ecc, #66b1ff);
+  background: var(--app-primary-active, var(--el-color-primary));
   box-shadow:
     inset 0 2px 4px rgba(0, 0, 0, 0.15),
     inset 0 -1px 1px rgba(255, 255, 255, 0.10),
-    0 1px 4px rgba(60, 130, 246, 0.25);
+    0 1px 4px color-mix(in srgb, var(--el-color-primary) 25%, transparent);
   transform: translateY(0.5px) scale(0.98);
 }
 

@@ -215,10 +215,7 @@ defineExpose({
 
 <style scoped>
 .automation-folder-tree {
-  --scenario-accent: #8b6cef;
-  --el-color-primary: var(--scenario-accent);
-  --el-color-primary-light-3: color-mix(in srgb, var(--scenario-accent) 72%, var(--el-bg-color));
-  --el-color-primary-light-9: color-mix(in srgb, var(--scenario-accent) 9%, var(--el-bg-color));
+  --scenario-accent: var(--el-color-primary);
   width: 272px;
   min-width: 220px;
   flex-shrink: 0;
@@ -227,7 +224,6 @@ defineExpose({
   background: var(--el-bg-color, #fff);
   border-right: 1px solid var(--el-border-color-lighter);
 }
-.dark .automation-folder-tree { --scenario-accent: #b39af7; }
 .workspace-heading {
   display: flex;
   align-items: center;
@@ -291,8 +287,8 @@ defineExpose({
   width: 18px;
   height: 18px;
   border-radius: 6px;
-  background: #9ba6b8;
-  color: #fff;
+  background: var(--el-fill-color-darker);
+  color: var(--el-text-color-regular);
   font-size: 10px;
   font-weight: 600;
 }
@@ -306,7 +302,7 @@ defineExpose({
 }
 .tree-container :deep(.el-tree) { color: var(--el-text-color-regular); --el-tree-node-hover-bg-color: var(--el-fill-color-light); }
 .tree-container :deep(.el-tree-node__content) { height: 38px; margin: 2px 0; border-radius: 7px; }
-.tree-container :deep(.el-tree-node.is-current > .el-tree-node__content) { background: color-mix(in srgb, var(--scenario-accent) 12%, var(--el-bg-color)); color: var(--scenario-accent); }
+.tree-container :deep(.el-tree-node.is-current > .el-tree-node__content) { background: color-mix(in srgb, var(--scenario-accent) 12%, var(--el-bg-color)); color: var(--app-accent-text, var(--el-color-primary)); }
 .tree-container :deep(.el-tree-node__expand-icon) { color: var(--el-text-color-secondary); }
 .tree-container :deep(.el-tree-node__expand-icon.is-leaf) { color: transparent; }
 .tree-container :deep(.el-tree__empty-text) { font-size: 12px; white-space: nowrap; }
@@ -330,9 +326,9 @@ defineExpose({
   width: 18px;
   height: 18px;
   box-sizing: border-box;
-  border: 1.5px solid #73aff8;
+  border: 1.5px solid var(--el-color-primary);
   border-radius: 6px;
-  color: #66a4ed;
+  color: var(--app-accent-text, var(--el-color-primary));
   font-size: 9px;
   font-weight: 600;
 }
@@ -354,11 +350,11 @@ defineExpose({
   font-size: 14px;
   color: var(--el-text-color-secondary);
 }
-.action-button:hover { background: var(--el-color-primary-light-9); color: var(--scenario-accent); }
+.action-button:hover { background: var(--el-color-primary-light-9); color: var(--app-accent-text, var(--el-color-primary)); }
 .action-button:focus-visible,
 .section-heading:focus-visible { outline: 2px solid var(--scenario-accent); outline-offset: 2px; }
 .tree-empty { display: flex; align-items: center; flex-direction: column; padding: 34px 8px; text-align: center; }
-.empty-icon { padding: 8px; border: 2px solid var(--el-color-primary-light-3); border-radius: 11px; color: var(--scenario-accent); font-size: 19px; }
+.empty-icon { padding: 8px; border: 2px solid var(--el-color-primary-light-3); border-radius: 11px; color: var(--app-accent-text, var(--el-color-primary)); font-size: 19px; }
 .tree-empty p { margin: 14px 0 6px; color: var(--el-text-color-regular); font-size: 13px; }
 .tree-empty > span:not(.empty-icon) { color: var(--el-text-color-secondary); font-size: 11px; }
 .tree-empty .el-button { margin-top: 18px; font-size: 12px; }

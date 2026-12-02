@@ -209,16 +209,32 @@ defineExpose({ validate, getCleanDescription, resetEditorState })
 </script>
 
 <style scoped>
-.requirement-form { --el-color-primary: #3370ff; }
 .requirement-form section + section { margin-top: 24px; }
-.form-heading { color: #1f2329; font-size: 15px; font-weight: 600; margin: 0 0 16px; }
+.form-heading { color: var(--el-text-color-primary); font-size: 15px; font-weight: 600; margin: 0 0 16px; }
 .attribute-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px; }
 .tags-field { grid-column: 1 / -1; }
-.requirement-form :deep(.el-form-item__label) { color: #646a73; font-size: 13px; margin-bottom: 8px; }
+.requirement-form :deep(.el-form-item__label) { color: var(--el-text-color-regular); font-size: 13px; margin-bottom: 8px; }
 .requirement-form :deep(.el-select) { width: 100%; }
-.description-editor { border: 1px solid #dcdfe6; border-radius: 8px; overflow: hidden; }
-.description-editor:focus-within { border-color: #3370ff; }
-.description-toolbar { border-bottom: 1px solid #e5e6eb; }
+.description-editor {
+  --w-e-textarea-bg-color: var(--el-bg-color);
+  --w-e-textarea-color: var(--el-text-color-primary);
+  --w-e-textarea-border-color: var(--el-border-color);
+  --w-e-textarea-slight-border-color: var(--el-border-color-light);
+  --w-e-textarea-slight-color: var(--el-text-color-placeholder);
+  --w-e-textarea-slight-bg-color: var(--el-fill-color-light);
+  --w-e-textarea-selected-border-color: var(--el-color-primary);
+  --w-e-textarea-handler-bg-color: var(--el-color-primary);
+  --w-e-toolbar-color: var(--el-text-color-regular);
+  --w-e-toolbar-bg-color: var(--el-bg-color);
+  --w-e-toolbar-active-color: var(--app-accent-text, var(--el-color-primary));
+  --w-e-toolbar-active-bg-color: var(--el-fill-color);
+  --w-e-toolbar-disabled-color: var(--el-text-color-placeholder);
+  --w-e-toolbar-border-color: var(--el-border-color);
+  --w-e-modal-button-bg-color: var(--el-fill-color-light);
+  --w-e-modal-button-border-color: var(--el-border-color);
+ border: 1px solid var(--el-border-color); border-radius: 8px; overflow: hidden; }
+.description-editor:focus-within { border-color: var(--el-color-primary); }
+.description-toolbar { border-bottom: 1px solid var(--el-border-color-light); }
 .description-content { height: 320px; overflow-y: hidden; font-size: 14px; }
 .is-disabled { opacity: .7; }
 .is-disabled .description-toolbar { pointer-events: none; }

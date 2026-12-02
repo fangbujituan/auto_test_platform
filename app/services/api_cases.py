@@ -53,6 +53,7 @@ def serialize_case(case, api=None):
                               if key in REQUEST_FIELDS},
         "request": effective, "response_snapshot": deepcopy(case.response_snapshot),
         "status": case.status, "priority": case.priority,
+        "sort_order": case.sort_order,
         # Keep existing /api/cases clients useful while exposing the richer request.
         "method": effective["method"], "url": request_url(effective),
         "headers": effective["headers"], "params": effective["params"], "body": effective["body"],

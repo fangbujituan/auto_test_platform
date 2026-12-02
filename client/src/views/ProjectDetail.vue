@@ -58,8 +58,9 @@
         <div
           class="tree-container"
           v-loading="loading || savingFolderOrder"
-          :element-loading-text="savingFolderOrder ? '正在保存目录顺序' : ''"
+          :element-loading-text="savingFolderOrder ? '正在保存拖动结果' : ''"
           :aria-busy="loading || savingFolderOrder"
+          @drop.capture="captureTreeDrop"
         >
           <el-tree
             ref="treeRef"
@@ -69,7 +70,7 @@
             :expand-on-click-node="true"
             :highlight-current="true"
             :indent="16"
-            :draggable="!loading && !savingFolderOrder"
+            :draggable="!loading && !savingFolderOrder && !savingApi && !savingCase"
             :allow-drag="allowFolderDrag"
             :allow-drop="allowFolderDrop"
             @node-drag-start="handleFolderDragStart"
@@ -81,8 +82,8 @@
             <template #default="{ node, data }">
               <div
                 class="tree-node"
-                :class="{ 'is-sortable': isSortableFolder(data) }"
-                :title="isSortableFolder(data) ? '拖动可调整同级目录顺序' : undefined"
+                :class="{ 'is-sortable': isDraggableResource(data) }"
+                :title="dragHint(data)"
               >
                 <div class="node-content">
                   <!-- 目录图标 -->
@@ -253,7 +254,7 @@
           :editable-api="activeTab.editableApi"
           :response-data="activeTab.responseData"
           :testing="testingApi"
-          :saving="savingApi || savingCase"
+          :saving="savingApi || savingCase || savingFolderOrder"
           :folder-id="activeTab.folderId"
           :folder-options="folderTreeOptions"
           :api-data="activeTab.apiData"
@@ -540,7 +541,7 @@ import {
   Warning,
   Rank
 } from '@element-plus/icons-vue'
-import { getFolderTree, createFolder, updateFolder, reorderFolders, deleteFolder, initProjectFolders } from '../api/folder'
+import { getFolderTree, createFolder, updateFolder, moveTreeNode, deleteFolder, initProjectFolders } from '../api/folder'
 import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest,
   getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase, testApiDraft } from '../api/api'
 import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
@@ -1014,69 +1015,147 @@ const restoreTreeViewState = ({ expandedKeys, currentKey }) => {
 }
 
 const isSortableFolder = data => data?.type === 'folder' && !data.is_virtual && Number.isInteger(data.raw_id) && data.raw_id > 0
-const allowFolderDrag = node => !loading.value && !savingFolderOrder.value && isSortableFolder(node.data)
-const allowFolderDrop = (draggingNode, dropNode, type) => allowFolderDrag(draggingNode)
-  && isSortableFolder(dropNode.data)
-  && draggingNode.data.raw_id !== dropNode.data.raw_id
-  && (draggingNode.data.parent_id ?? null) === (dropNode.data.parent_id ?? null)
-  && ['prev', 'next'].includes(type)
+const isDraggableResource = data => isSortableFolder(data)
+  || (['api', 'api_case'].includes(data?.type) && Number.isInteger(data.raw_id) && data.raw_id > 0)
+const dragHint = data => !isDraggableResource(data) ? undefined : ({
+  folder: '拖动到目录前后可排序，放在目录上可移入',
+  api: '拖动到目录可移动接口，拖到接口前后可排序',
+  api_case: '仅支持在所属接口内拖动排序',
+}[data.type])
+const allowFolderDrag = node => !loading.value && !savingFolderOrder.value && !savingApi.value && !savingCase.value
+  && isDraggableResource(node?.data)
+const dropPosition = type => ({ prev: 'before', next: 'after', before: 'before', after: 'after', inner: 'inner' }[type])
+const sameResource = (left, right) => left?.type === right?.type && left?.raw_id === right?.raw_id
+const containsResource = (parent, target) => sameResource(parent, target)
+  || (parent.children || []).some(child => containsResource(child, target))
 
+// Use resource identity and ownership, not ElTree's temporary parent pointers.
+const dropIntent = (source, target, type) => {
+  const position = dropPosition(type)
+  if (!position || !isDraggableResource(source) || !target || sameResource(source, target)) return null
+  const targetFolder = isSortableFolder(target)
+  const uncategorized = target.type === 'folder' && target.is_virtual && target.raw_id === 0
+  if (source.type === 'folder') {
+    if (!targetFolder || containsResource(source, target)) return null
+  } else if (source.type === 'api') {
+    if (position === 'inner' ? !(targetFolder || uncategorized) : target.type !== 'api') return null
+  } else {
+    // Crossing the owning API is deliberately a no-op, even when released on a folder.
+    if (!Number.isInteger(source.api_id) || source.api_id <= 0) return null
+    if (position === 'inner' ? !(target.type === 'api' && source.api_id === target.raw_id)
+      : !(target.type === 'api_case' && source.api_id === target.api_id)) return null
+  }
+  return { kind: source.type, id: source.raw_id, target_kind: target.type,
+    target_id: uncategorized ? null : target.raw_id, position }
+}
+const allowFolderDrop = (draggingNode, dropNode, type) => allowFolderDrag(draggingNode)
+  && !!dropIntent(draggingNode.data, dropNode?.data, type)
+
+const treeEntry = (nodes, identity, parent = null) => {
+  for (const data of nodes) {
+    if (sameResource(data, identity)) return { data, parent, siblings: nodes }
+    const found = treeEntry(data.children || [], identity, data)
+    if (found) return found
+  }
+  return null
+}
+const dropPlan = (snapshot, draggingNode, dropNode, type) => {
+  const source = treeEntry(snapshot.tree, draggingNode.data)
+  const target = treeEntry(snapshot.tree, dropNode?.data)
+  const payload = source && target && dropIntent(source.data, target.data, type)
+  if (!payload) return null
+  const destination = payload.position === 'inner' ? target.data : target.parent
+  const siblings = (payload.position === 'inner' ? target.data.children || [] : target.siblings)
+    .filter(data => data.type === source.data.type && !data.is_virtual)
+  const before = siblings.map(data => data.raw_id)
+  const after = before.filter(id => id !== source.data.raw_id)
+  const index = payload.position === 'inner' ? after.length
+    : after.indexOf(target.data.raw_id) + (payload.position === 'after' ? 1 : 0)
+  after.splice(index, 0, source.data.raw_id)
+  return { payload, source: source.data, destination,
+    unchanged: source.parent === destination && before.length === after.length && before.every((id, i) => id === after[i]) }
+}
+const restoreDragSnapshot = async snapshot => {
+  treeData.value = snapshot.tree
+  await nextTick()
+  restoreTreeViewState(snapshot.view)
+}
 const handleFolderDragStart = node => {
-  if (!allowFolderDrag(node)) return
-  folderDragSnapshot = {
+  folderDragSnapshot = allowFolderDrag(node) ? {
     projectId: projectId.value,
     tree: cloneApiValue(treeData.value),
     view: captureTreeViewState(),
+    droppedOn: null,
+  } : null
+}
+const captureTreeDrop = event => {
+  if (!folderDragSnapshot) return
+  folderDragSnapshot.droppedOn = event.target?.closest?.('.el-tree-node')?.getAttribute('data-key') ?? null
+}
+const handleFolderDragEnd = (_draggingNode, dropNode, type) => {
+  // Element Plus emits drag-end before node-drop, after mutating its tree.
+  const snapshot = folderDragSnapshot
+  if (!snapshot) return
+  if (!dropNode || !dropPosition(type)) folderDragSnapshot = null
+  else if (snapshot.droppedOn !== dropNode.data._node_key) {
+    // Dragend also fires outside the tree or after Escape. ElTree retains the
+    // last hovered target, so only an actual drop on that row may change data.
+    folderDragSnapshot = null
+    void restoreDragSnapshot(snapshot)
   }
 }
-
-const handleFolderDragEnd = (_draggingNode, dropNode, type) => {
-  // Element Plus emits drag-end before node-drop and has already mutated the tree.
-  if (!dropNode || !['before', 'after'].includes(type)) folderDragSnapshot = null
+const updateMovedMetadata = plan => {
+  const row = findApiResource(treeData.value, plan.source.raw_id, plan.source.type)
+  const folderId = plan.destination?.is_virtual ? null : plan.destination?.raw_id ?? null
+  if (row && plan.source.type === 'folder') row.parent_id = folderId
+  if (plan.source.type !== 'api') return
+  if (row) row.folder_id = folderId
+  for (const tab of openTabs.value) {
+    if (tab.isNew || tab.apiId !== plan.source.raw_id) continue
+    // Moving an API only changes its location; unsaved request/response edits stay intact.
+    tab.folderId = folderId
+    tab._snapshotFolderId = folderId
+    if (tab.apiData) tab.apiData = { ...tab.apiData, folder_id: folderId }
+    tab.modified = checkTabModified(tab)
+  }
 }
-
 const handleFolderDrop = async (draggingNode, dropNode, type) => {
   const snapshot = folderDragSnapshot
   folderDragSnapshot = null
   if (!snapshot || savingFolderOrder.value || disposed || snapshot.projectId !== projectId.value) return
-
-  const parentId = draggingNode.data.parent_id ?? null
-  const previousSiblings = parentId === null ? snapshot.tree : findApiResource(snapshot.tree, parentId, 'folder')?.children || []
-  // The original dragging Node has been removed, so use the destination's parent.
-  const siblings = (dropNode.parent?.childNodes || []).map(node => node.data).filter(isSortableFolder)
-  const folderIds = siblings.map(node => node.raw_id)
-  const previousIds = previousSiblings.filter(isSortableFolder).map(node => node.raw_id)
-  if (!allowFolderDrop(draggingNode, dropNode, type === 'before' ? 'prev' : type === 'after' ? 'next' : type)
-      || folderIds.length !== previousIds.length || !previousIds.every(id => folderIds.includes(id))) {
-    treeData.value = snapshot.tree
-    await nextTick()
-    restoreTreeViewState(snapshot.view)
+  const plan = dropPlan(snapshot, draggingNode, dropNode, type)
+  if (!plan || plan.unchanged) {
+    await restoreDragSnapshot(snapshot)
     return
   }
 
   savingFolderOrder.value = true
   ++treeLoadVersion
+  if (plan.payload.position === 'inner' && dropNode.data._node_key) snapshot.view.expandedKeys.push(dropNode.data._node_key)
   await nextTick()
   restoreTreeViewState(snapshot.view)
   try {
-    if (folderIds.every((id, index) => id === previousIds[index])) return
-    await reorderFolders(snapshot.projectId, { type: 'api', parent_id: parentId, folder_ids: folderIds })
+    const response = await moveTreeNode(snapshot.projectId, plan.payload)
     if (disposed || snapshot.projectId !== projectId.value) return
-    siblings.forEach((folder, index) => { folder.sort_order = index })
-    ElMessage.success('目录顺序已保存')
+    if (response.data?.changed === false) await restoreDragSnapshot(snapshot)
+    else updateMovedMetadata(plan)
+    savingFolderOrder.value = false
+    treeReloadPending = false
+    const reloaded = await loadTree()
+    if (disposed) return
+    if (reloaded) {
+      restoreTreeViewState(snapshot.view)
+      if (response.data?.changed !== false) ElMessage.success('拖动结果已保存')
+    } else ElMessage.warning('拖动结果已保存，目录刷新失败，请刷新重试')
   } catch (error) {
     if (disposed || snapshot.projectId !== projectId.value) return
-    const viewState = captureTreeViewState()
-    treeData.value = snapshot.tree
-    await nextTick()
-    restoreTreeViewState(viewState)
-    if (error.response?.status === 409) {
+    await restoreDragSnapshot(snapshot)
+    if ([404, 409].includes(error.response?.status)) {
       savingFolderOrder.value = false
+      treeReloadPending = false
       const reloaded = await loadTree()
-      if (!disposed) ElMessage.warning(reloaded ? '目录已发生变化，已刷新，请重新排序' : '目录已发生变化，请刷新后重新排序')
-    } else {
-      ElMessage.error('目录排序保存失败，已恢复原顺序，请重试')
-    }
+      if (!disposed) ElMessage.warning(reloaded ? '目录内容已发生变化，已刷新，请重新拖动' : '目录内容已发生变化，请刷新后重新拖动')
+    } else ElMessage.error('拖动保存失败，已恢复原位置，请重试')
   } finally {
     savingFolderOrder.value = false
     if (treeReloadPending && !disposed && snapshot.projectId === projectId.value) {
@@ -1672,7 +1751,7 @@ const folderTreeOptions = computed(() => {
 
 // 新增：保存接口修改
 const saveApiChanges = async () => {
-  if (savingApi.value || savingCase.value) return
+  if (savingApi.value || savingCase.value || savingFolderOrder.value) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
@@ -2198,6 +2277,12 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
   cursor: grabbing;
 }
 
+.tree-container :deep(.el-tree-node.is-drop-inner > .el-tree-node__content) {
+  outline: 1px solid var(--el-color-primary);
+  outline-offset: -1px;
+  background-color: var(--el-color-primary-light-9);
+}
+
 .tree-node {
   flex: 1;
   min-width: 0;
@@ -2324,12 +2409,12 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
 }
 
 .api-item:hover {
-  background: #ecf5ff;
-  border-color: #b3d8ff;
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-7);
 }
 
 .api-item.active {
-  background: #ecf5ff;
+  background: var(--el-color-primary-light-9);
   border-color: var(--el-color-primary);
 }
 

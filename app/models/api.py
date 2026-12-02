@@ -16,6 +16,7 @@ class Api(BaseModel):
     description = db.Column(db.Text, comment="接口描述")
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), nullable=False)
     folder_id = db.Column(db.Integer, db.ForeignKey("api_folders.id"), comment="所属目录ID")
+    sort_order = db.Column(db.Integer, default=0, server_default="0", nullable=False, comment="目录内排序")
     
     # API基本信息
     method = db.Column(db.String(10), default="GET", comment="HTTP方法")
@@ -63,6 +64,7 @@ class Api(BaseModel):
             "description": self.description,
             "project_id": self.project_id,
             "folder_id": self.folder_id,
+            "sort_order": self.sort_order,
             "method": self.method,
             "path": self.path,
             "base_url": self.base_url,

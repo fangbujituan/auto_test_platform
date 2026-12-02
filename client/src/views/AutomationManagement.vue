@@ -158,9 +158,9 @@
         </el-table-column>
         <el-table-column label="通过/失败/错误" width="140">
           <template #default="{ row }">
-            <span style="color: #67c23a">{{ row.passed_count }}</span> /
-            <span style="color: #f56c6c">{{ row.failed_count }}</span> /
-            <span style="color: #e6a23c">{{ row.error_count }}</span>
+            <span style="color: var(--el-color-success)">{{ row.passed_count }}</span> /
+            <span style="color: var(--el-color-danger)">{{ row.failed_count }}</span> /
+            <span style="color: var(--el-color-warning)">{{ row.error_count }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="duration" label="耗时" width="90">
@@ -675,7 +675,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.managed-run-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #ebeef5; }
+.managed-run-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--el-border-color-lighter); }
 .automation-layout {
   display: flex;
   height: 100%;
@@ -689,7 +689,6 @@ onMounted(() => {
   background: var(--el-bg-color-page);
 }
 .empty-state {
-  --el-color-primary: #8b6cef;
   flex: 1;
   display: flex;
   align-items: center;
@@ -707,7 +706,7 @@ onMounted(() => {
 .stat-value {
   font-size: 24px;
   font-weight: 600;
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 .stat-label {
   font-size: 12px;

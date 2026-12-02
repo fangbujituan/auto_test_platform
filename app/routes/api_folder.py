@@ -12,8 +12,9 @@ from app.models.base import db
 from app.models.api_folder import ApiFolder
 from app.models.api import Api
 from app.models.project import Project
-from app.utils.permission import login_required, check_project_permission, validate_project_reference
+from app.utils.permission import login_required, check_project_permission
 from app.schemas.common import MessageResponseSchema
+from app.services.api_tree import TreeMoveError, move_tree_node, request_node_order, validate_folder_parent
 
 folder_blp = Blueprint(
     "api_folder", __name__,
@@ -319,6 +320,26 @@ class FolderReorderView(MethodView):
             return jsonify({"code": 1, "message": f"目录排序保存失败: {str(e)}"}), 500
 
 
+@folder_blp.route("/tree/move")
+class TreeMoveView(MethodView):
+    """Move one API tree node and persist both affected sibling orders atomically."""
+
+    @folder_blp.response(200, MessageResponseSchema)
+    @login_required
+    @check_project_permission('update')
+    def put(self, project_id):
+        try:
+            changed = move_tree_node(project_id, request.get_json(silent=True))
+            db.session.commit()
+            return jsonify({"code": 0, "data": {"changed": changed}})
+        except TreeMoveError as error:
+            db.session.rollback()
+            return jsonify({"code": 1, "message": str(error)}), error.status
+        except Exception:
+            db.session.rollback()
+            return jsonify({"code": 1, "message": "拖动保存失败，请刷新后重试"}), 500
+
+
 @folder_blp.route("/tree")
 class FolderTreeView(MethodView):
     """完整目录树（默认含接口；type=automation 时含自动化任务）"""
@@ -381,7 +402,7 @@ class FolderTreeView(MethodView):
                 project_id=project_id,
                 folder_id=folder.id,
                 status=1
-            ).order_by(Api.created_at.desc()).all()
+            ).order_by(*request_node_order(Api)).all()
 
             for api in apis:
                 node['children'].append(self._api_to_node(api, cases_by_api.get(api.id, [])))
@@ -392,7 +413,7 @@ class FolderTreeView(MethodView):
             from app.models.case import TestCase
             # Fetch child cases once; serializing them uses their already-loaded API.
             for case in TestCase.query.filter(TestCase.project_id == project_id, TestCase.api_id.isnot(None)).order_by(
-                    TestCase.created_at.desc(), TestCase.id.desc()).all():
+                    *request_node_order(TestCase)).all():
                 cases_by_api.setdefault(case.api_id, []).append(case)
             root_query = _folder_type_filter(
                 ApiFolder.query.filter_by(
@@ -406,23 +427,23 @@ class FolderTreeView(MethodView):
 
             uncategorized_apis = Api.query.filter_by(
                 project_id=project_id, folder_id=None, status=1
-            ).order_by(Api.created_at.desc()).all()
+            ).order_by(*request_node_order(Api)).all()
 
-            if uncategorized_apis:
-                uncategorized_node = {
-                    'id': 'folder_uncategorized',
-                    'raw_id': 0,
-                    'name': '未分类',
-                    'description': '未分配到目录的接口',
-                    'type': 'folder',
-                    'folder_type': ApiFolder.TYPE_API,
-                    'is_virtual': True,
-                    'project_id': project_id,
-                    'parent_id': None,
-                    'sort_order': 999,
-                    'children': [self._api_to_node(api, cases_by_api.get(api.id, [])) for api in uncategorized_apis]
-                }
-                tree.append(uncategorized_node)
+            # Keep the empty destination available for dragging an API back out
+            # of its current folder. The virtual node itself is never movable.
+            tree.append({
+                'id': 'folder_uncategorized',
+                'raw_id': 0,
+                'name': '未分类',
+                'description': '未分配到目录的接口',
+                'type': 'folder',
+                'folder_type': ApiFolder.TYPE_API,
+                'is_virtual': True,
+                'project_id': project_id,
+                'parent_id': None,
+                'sort_order': 999,
+                'children': [self._api_to_node(api, cases_by_api.get(api.id, [])) for api in uncategorized_apis]
+            })
 
             return jsonify({"code": 0, "data": tree})
 
@@ -452,6 +473,7 @@ class FolderTreeView(MethodView):
             'base_url': api.base_url,
             'prefix_url_id': api.prefix_url_id,
             'folder_id': api.folder_id,
+            'sort_order': api.sort_order,
             'category': api.category,
             'status': api.status,
             'headers': api.headers or {},
@@ -577,10 +599,14 @@ class FolderDetailView(MethodView):
             id=folder_id, project_id=project_id
         ).first_or_404()
 
-        data = request.get_json()
-        validate_project_reference(ApiFolder, data.get("parent_id"), project_id)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"code": 1, "message": "目录参数必须为 JSON 对象"}), 400
 
         try:
+            _lock_folder_project(project_id)
+            if "parent_id" in data:
+                validate_folder_parent(folder, data["parent_id"])
             for field in ["name", "description", "parent_id", "sort_order"]:
                 if field in data:
                     setattr(folder, field, data[field])
@@ -593,6 +619,9 @@ class FolderDetailView(MethodView):
                 "data": folder.to_dict()
             })
 
+        except TreeMoveError as error:
+            db.session.rollback()
+            return jsonify({"code": 1, "message": str(error)}), error.status
         except Exception as e:
             db.session.rollback()
             return jsonify({

@@ -29,5 +29,5 @@ function valid(node,depth=0) {
 function apply() { if (nodeCount.value > 50 || !valid(draft.value)) { error.value='请补全所有条件；条件组不能为空，最多 4 层、50 个条件。'; return }; emit('update:modelValue',JSON.stringify(draft.value)); visible.value=false }
 function clear() { emit('update:modelValue',''); visible.value=false }
 </script>
-<style scoped>.filter-hint{font-size:12px;color:#646a73;margin:0 0 12px}.filter-error{color:#b64242;font-size:13px}</style>
+<style scoped>.filter-hint{font-size:12px;color:var(--el-text-color-regular);margin:0 0 12px}.filter-error{color:var(--el-color-danger);font-size:13px}</style>
 <style>.requirement-filter-dialog{width:min(800px,calc(100vw - 32px))!important;max-height:85vh;overflow:auto}</style>

@@ -131,7 +131,6 @@ function save() {
 }
 </script>
 <style scoped>
-.step-editor-content { --el-color-primary: #8b6cef; --el-color-primary-light-9: color-mix(in srgb, #8b6cef 9%, var(--el-bg-color)); }
 .editor-error, .database-notice { margin-bottom: 18px; }
 .request-line { width: 100%; display: flex; gap: 8px; }
 .method-select { width: 126px; flex-shrink: 0; }
@@ -148,10 +147,7 @@ function save() {
 .value-field { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .two-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .script-heading { display: flex; align-items: center; gap: 12px; margin: 4px 0 18px; font-size: 12px; }
-.script-heading strong { color: #8b6cef; }.script-heading span, .script-help { color: var(--el-text-color-secondary); }
+.script-heading strong { color: var(--app-accent-text, var(--el-color-primary)); }.script-heading span, .script-help { color: var(--el-text-color-secondary); }
 .script-help { font-size: 12px; line-height: 1.7; }.script-help summary { cursor: pointer; }.script-help pre { white-space: pre-wrap; }
 @media (max-width: 680px) { .condition-grid, .two-fields { grid-template-columns: 1fr; } .body-options { align-items: flex-start; flex-direction: column; } }
-</style>
-<style>
-.automation-step-editor .el-dialog__footer .el-button--primary { --el-color-primary: #8b6cef; --el-color-primary-light-3: #a78cf2; }
 </style>

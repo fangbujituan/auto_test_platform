@@ -18,6 +18,7 @@ class TestCase(BaseModel):
 
     # A derived case owns only its edits; other request fields follow the source API.
     api_id = db.Column(db.Integer, db.ForeignKey("apis.id", ondelete="RESTRICT"), nullable=True, index=True)
+    sort_order = db.Column(db.Integer, default=0, server_default="0", nullable=False, comment="接口内排序")
     request_overrides = db.Column(db.JSON, nullable=True)
     response_snapshot = db.Column(db.JSON, nullable=True)
     

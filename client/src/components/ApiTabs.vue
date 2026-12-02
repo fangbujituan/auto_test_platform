@@ -287,7 +287,7 @@ onUnmounted(() => {
 
 .scroll-btn:hover {
   background: var(--el-fill-color-dark);
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .env-selector-area {
@@ -319,7 +319,7 @@ onUnmounted(() => {
 
 .env-current:hover {
   background: var(--el-fill-color-light);
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .env-current-name {
@@ -355,7 +355,7 @@ onUnmounted(() => {
 .env-manage-btn:focus,
 .env-manage-btn:active {
   background: var(--el-fill-color-light);
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .tabs-scroll {
@@ -398,7 +398,7 @@ onUnmounted(() => {
 
 .tab-item.active {
   border-bottom-color: var(--el-color-primary);
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
   font-weight: 500;
 }
 
@@ -416,7 +416,7 @@ onUnmounted(() => {
 }
 
 .tab-new-icon {
-  color: var(--el-color-primary);
+  color: var(--app-accent-text, var(--el-color-primary));
   font-size: 14px;
   flex-shrink: 0;
 }
@@ -480,8 +480,8 @@ onUnmounted(() => {
 }
 
 .menu-item:hover {
-  background: #ecf5ff;
-  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  color: var(--app-accent-text, var(--el-color-primary));
 }
 
 .menu-item.disabled {
