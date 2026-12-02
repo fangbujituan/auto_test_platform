@@ -576,6 +576,8 @@ const treeData = ref([])
 const treeRef = ref(null)
 const savingFolderOrder = ref(false)
 let folderDragSnapshot = null
+let treeDragPreview = null
+let treeDragPreviewFrame = null
 let treeLoadVersion = 0
 let treeReloadPending = false
 const treeProps = {
@@ -957,6 +959,7 @@ const handleKeyDown = (event) => {
 // 组件卸载时清理事件监听
 onUnmounted(() => {
   disposed = true
+  clearTreeDragPreview()
   nodeSelectionVersion++
   window.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('beforeunload', handleBeforeUnload)
@@ -1080,19 +1083,50 @@ const restoreDragSnapshot = async snapshot => {
   await nextTick()
   restoreTreeViewState(snapshot.view)
 }
-const handleFolderDragStart = node => {
+const clearTreeDragPreview = () => {
+  if (treeDragPreviewFrame !== null) cancelAnimationFrame(treeDragPreviewFrame)
+  treeDragPreviewFrame = null
+  treeDragPreview?.remove()
+  treeDragPreview = null
+}
+const setTreeDragPreview = event => {
+  if (!event?.dataTransfer?.setDragImage) return
+  const row = event.target?.closest?.('.el-tree-node')?.querySelector(':scope > .el-tree-node__content .node-content')
+  if (!row) return
+  const bounds = row.getBoundingClientRect()
+  const preview = row.cloneNode(true)
+  preview.classList.add('tree-drag-preview')
+  preview.setAttribute('aria-hidden', 'true')
+  preview.removeAttribute('title')
+  preview.querySelectorAll('[title]').forEach(element => element.removeAttribute('title'))
+  Object.assign(preview.style, {
+    width: `${Math.min(bounds.width, 240)}px`,
+    left: `${bounds.left}px`, top: `${bounds.top}px`,
+    fontFamily: getComputedStyle(row).fontFamily,
+  })
+  document.body.appendChild(preview)
+  treeDragPreview = preview
+  // Capture only this translucent row, never an expanded folder's whole subtree.
+  event.dataTransfer.setDragImage(preview, 12, -10)
+  // Keep it rendered for the native snapshot, then remove it before the next paint.
+  treeDragPreviewFrame = requestAnimationFrame(clearTreeDragPreview)
+}
+const handleFolderDragStart = (node, event) => {
+  clearTreeDragPreview()
   folderDragSnapshot = allowFolderDrag(node) ? {
     projectId: projectId.value,
     tree: cloneApiValue(treeData.value),
     view: captureTreeViewState(),
     droppedOn: null,
   } : null
+  if (folderDragSnapshot) setTreeDragPreview(event)
 }
 const captureTreeDrop = event => {
   if (!folderDragSnapshot) return
   folderDragSnapshot.droppedOn = event.target?.closest?.('.el-tree-node')?.getAttribute('data-key') ?? null
 }
 const handleFolderDragEnd = (_draggingNode, dropNode, type) => {
+  clearTreeDragPreview()
   // Element Plus emits drag-end before node-drop, after mutating its tree.
   const snapshot = folderDragSnapshot
   if (!snapshot) return
@@ -2275,6 +2309,16 @@ watch(() => [route.query.api_id, route.query.case_id], restoreRouteResource, { i
 
 .tree-node.is-sortable:active {
   cursor: grabbing;
+}
+
+.tree-drag-preview {
+  position: fixed;
+  z-index: 10000;
+  height: 32px;
+  margin: 0;
+  background: transparent;
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 .tree-container :deep(.el-tree-node.is-drop-inner > .el-tree-node__content) {
