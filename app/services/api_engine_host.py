@@ -248,20 +248,39 @@ def context_for(envelope, run_id=None):
     return context
 
 
-def inspect_spec(payload, project_id, environment_id=None, *, preview=False):
+def inspect_spec(payload, project_id, environment_id=None, *, preview=False, include_targets=False):
     envelope = prepare(payload, project_id, environment_id)
     if len(_canonical(envelope)) > int(current_app.config.get("API_ENGINE_MAX_INPUT_BYTES", 4_000_000)):
         raise HostError("spec_too_large", "有效执行配置超过宿主限制", 413)
     engine = engine_factory()
     ctx = context_for(envelope)
     value = (engine.preview if preview else engine.validate)(envelope["payload"], context=ctx)
+    if include_targets:
+        value['targets'] = [{'step_id': item.get('step_id'), 'method': item.get('method'),
+                             'base_url': item.get('base_url'), 'url': item.get('url')}
+                            for item in envelope['payload'].get('requests', []) if isinstance(item, dict)]
     return ctx.redactor.sanitize(value)
+
+
+def run_snapshot(record):
+    """Caller authorizes the run; only the host decrypts and redacts its input."""
+    try:
+        envelope = json.loads(_cipher().decrypt(record.input_ciphertext.encode()))
+    except (InvalidToken, ValueError):
+        raise HostError('snapshot_unavailable', '本次配置快照暂时无法读取', 503) from None
+    return context_for(envelope).redactor.sanitize(envelope['payload'])
+
+
+def automation_enabled(config=None):
+    config = current_app.config if config is None else config
+    return bool(config.get("API_ENGINE_V2_ENABLED", False) or config.get("AUTOMATION_ENGINE_ENABLED", False))
 
 
 def capabilities():
     engine = engine_factory()
     base = engine.capabilities() if hasattr(engine, "capabilities") else {"schema_versions": ["2.0"]}
     return {**base, "host": {"enabled": bool(current_app.config.get("API_ENGINE_V2_ENABLED", False)),
+            "automation_enabled": automation_enabled(),
             "execution_domain": current_app.config.get("API_ENGINE_DOMAIN", "atp"),
             "idempotency_window_seconds": current_app.config.get("API_ENGINE_IDEMPOTENCY_SECONDS", 86400),
             "expired_key_policy": "reject_use_new_key", "cancel_by": "run_id",
@@ -274,7 +293,8 @@ def capabilities():
 
 def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=None,
            source=None, task_id=None, trigger_source="manual", _inline_claim=False):
-    if not current_app.config.get("API_ENGINE_V2_ENABLED", False):
+    automation = task_id is not None and (source or {}).get("type") == "automation"
+    if not current_app.config.get("API_ENGINE_V2_ENABLED", False) and not (automation and automation_enabled()):
         raise HostError("engine_disabled", "新执行入口尚未启用", 503)
     if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200:
         raise HostError("idempotency_key_required", "请提供长度为 1～200 的幂等键")
@@ -316,6 +336,13 @@ def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=No
     if concurrent:
         db.session.rollback()
         return _deduplicate(concurrent, spec_hash), False
+    if task_id is not None:
+        active = ApiEngineRun.query.filter_by(domain=domain, project_id=project_id, task_id=task_id).filter(
+            ApiEngineRun.state.in_(ACTIVE)).with_for_update().first()
+        if active:
+            run_id = active.run_id
+            db.session.rollback()
+            raise HostError("task_already_running", "此任务已有活动运行，请查看运行状态", 409, {"run_id": run_id})
     if _inline_claim:
         # A live request snapshot cannot be recovered from redacted durable
         # results. Reserve ownership with submission so a worker cannot win it.
@@ -806,7 +833,7 @@ def run_sync(payload, *, capture_request=False, **kwargs):
 
 def init_api_engine_host(app):
     """Fixed worker count; lifecycle owned by this app instance, never per submit."""
-    if not app.config.get("API_ENGINE_V2_ENABLED", False) or not app.config.get("API_ENGINE_WORKER_ENABLED", True):
+    if not automation_enabled(app.config) or not app.config.get("API_ENGINE_WORKER_ENABLED", True):
         return
     if "api_engine_worker" in app.extensions:
         return
@@ -882,36 +909,19 @@ def payload_for_cases(cases, *, timeout=30, mode="verify"):
 
 
 def payload_for_automation(task_id, environment_id=None):
-    from app.models.automation import AutomationTask, AutomationTaskCase
-    from app.models.case import TestCase
+    from app.models.automation import AutomationTask
     task = db.session.get(AutomationTask, task_id)
     if task is None or task.is_deleted or task.status != 1:
         raise HostError("task_not_found", "任务不存在或已停用", 404)
-    requests = []
-    for index, entry in enumerate(AutomationTaskCase.query.filter_by(task_id=task.id).order_by(
-            AutomationTaskCase.sort_order, AutomationTaskCase.id).all()):
-        if sum(bool(value) for value in (entry.api_id, entry.case_id, entry.case_mgmt_id)) != 1 or entry.case_mgmt_id:
-            raise HostError("unsupported_source", "任务包含不支持的 case_mgmt 或不明确的引用", 422)
-        if entry.api_id:
-            item = payload_for_apis([entry.api_id], task.project_id)["requests"][0]
-        else:
-            case = db.session.get(TestCase, entry.case_id)
-            if case is None or case.project_id != task.project_id:
-                raise HostError("forbidden_source", "任务中的用例不属于当前项目", 403)
-            item = payload_for_cases([case])["requests"][0]
-        item.update(step_id=f"task-{entry.id}-{index}", delay_ms=int(float(task.interval_seconds or 0) * 1000))
-        requests.append(item)
-    payload = {"schema_version": "2.0", "name": task.name, "requests": requests, "mode": "verify",
-               "iterations": task.loop_count if task.loop_count is not None else 1,
-               "fail_strategy": "fail_fast" if task.fail_strategy == "stop" else "continue"}
-    return task, payload, environment_id if environment_id is not None else task.environment_id
+    from app.services.automation_plans import build_plan
+    return task, build_plan(task), environment_id if environment_id is not None else task.environment_id
 
 
-def legacy_execution_data(execution):
+def legacy_execution_data(execution, *, include_result=True):
     result = execution.to_dict()
     managed = ApiEngineRun.query.filter_by(legacy_execution_id=execution.id).first()
     if managed:
-        result.update(managed.to_dict(include_result=True))
+        result.update(managed.to_dict(include_result=include_result))
         result["id"] = execution.id
         result["stats"] = (managed.result or {}).get("stats", {})
     else:

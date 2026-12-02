@@ -512,6 +512,12 @@ def test_cron_uses_actual_occurrence_revision_and_one_scheduler(app):
         assert ApiEngineRun.query.count() == 1
         scheduler._execute_task(task.id, scheduled_time=occurrence, revision=scheduler._revision(task.id, task.cron_expression))
         db.session.rollback()
+        # A revised schedule cannot overlap a still queued/running task.
+        assert ApiEngineRun.query.count() == 1
+        claim = host.claim_next()
+        host.run_claimed(*claim)
+        scheduler._execute_task(task.id, scheduled_time=occurrence, revision=scheduler._revision(task.id, task.cron_expression))
+        db.session.rollback()
         assert ApiEngineRun.query.count() == 2
         scheduler.remove_job(task.id)
         assert scheduler.scheduler.get_jobs() == []
@@ -538,7 +544,7 @@ def test_all_platform_entrypoints_share_effective_request_and_one_legacy_source(
         api = Api(project_id=1, name="equivalent", method="GET", path="https://example.test/resource", body=False,
                   assertions=[{"type": "status_code", "config": {"expected": 200}}])
         case = TestCase(project_id=1, name="equivalent", method="GET", url="https://example.test/resource", body=False, expected_status=200)
-        task = AutomationTask(project_id=1, task_no="AT-1-E", name="equivalent", webhook_token="fake-test-webhook")
+        task = AutomationTask(project_id=1, task_no="AT-1-E", name="equivalent", trigger_type="webhook", webhook_token="fake-test-webhook")
         db.session.add_all([api, case, task])
         db.session.flush()
         db.session.add(AutomationTaskCase(task_id=task.id, api_id=api.id))

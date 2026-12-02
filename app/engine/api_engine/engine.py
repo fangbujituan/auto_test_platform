@@ -321,6 +321,8 @@ class ApiEngine:
         environment_id: int | None = None,
         trigger_source: str = "manual",
         extra_reporters: list[Reporter] | None = None,
+        prepared_payload=None,
+        prepared_context=None,
     ) -> "TaskExecution":  # 返回 ORM 实例，对齐老 AutomationExecutor 契约
         """执行自动化任务，写入 ``task_executions`` + ``task_execution_details``。
 
@@ -337,7 +339,7 @@ class ApiEngine:
             LoaderError: task_id 不存在
         """
         # 1. Loader 把 task 展开成 CollectionSpec
-        collection = self._automation_loader.load_collection(
+        collection = None if prepared_payload is not None else self._automation_loader.load_collection(
             task_id=task_id,
             environment_id=environment_id,
         )
@@ -352,7 +354,10 @@ class ApiEngine:
             reporters.extend(extra_reporters)
 
         # 3. 跑（默认 reporter 仍包含控制台日志）
-        self._run_collection(collection, reporters)
+        if prepared_payload is not None:
+            self.run(prepared_payload, context=prepared_context, reporters=reporters)
+        else:
+            self._run_collection(collection, reporters)
 
         # 4. 取实体返回（reporter 已经写完 finished 状态）
         from app.models.automation import TaskExecution

@@ -1,5 +1,5 @@
 import request from './request'
-import { getEngineCapabilities, submitManaged } from './apiEngine'
+import { getEngineCapabilities, getEngineRun, submitManaged } from './apiEngine'
 
 // ===== 自动化任务 CRUD =====
 
@@ -51,8 +51,15 @@ export function deleteAutomation(projectId, taskId) {
 /** 手动触发执行 */
 export async function executeAutomation(taskId, data = {}) {
   const capabilities = await getEngineCapabilities()
-  if (capabilities.data?.host?.enabled) {
-    return submitManaged(`/automations/${taskId}/execute`, data, `automation:${taskId}`)
+  if (capabilities.data?.host?.enabled || capabilities.data?.host?.automation_enabled) {
+    try {
+      return await submitManaged(`/automations/${taskId}/execute`, data, `automation:${taskId}`)
+    } catch (error) {
+      const problem = error.response?.data?.error
+      if (problem?.code !== 'task_already_running' || !problem.details?.run_id) throw error
+      // A different tab or trigger won admission. Observe that accepted run.
+      return getEngineRun(problem.details.run_id)
+    }
   }
   return request({
     url: `/automations/${taskId}/execute`,
@@ -135,3 +142,20 @@ export function reorderAutomationCases(projectId, taskId, order) {
     data: { order }
   })
 }
+
+export const getAutomationSources = (projectId, params) => request({
+  url: `/projects/${projectId}/automations/sources`, params
+})
+export const validateAutomation = (projectId, taskId, data = {}) => request({
+  url: `/projects/${projectId}/automations/${taskId}/validate`, method: 'post', data
+})
+export const getActiveAutomationRuns = (projectId, taskId) => request({
+  url: `/projects/${projectId}/automations/${taskId}/runs/active`
+})
+export const updateAutomationStep = (projectId, taskId, stepId, data) => request({
+  url: `/projects/${projectId}/automations/${taskId}/cases/${stepId}`, method: 'patch', data
+})
+
+export const getAutomationSnapshot = (projectId, taskId, runId) => request({
+  url: `/projects/${projectId}/automations/${taskId}/runs/${encodeURIComponent(runId)}/snapshot`
+})

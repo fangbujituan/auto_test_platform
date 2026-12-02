@@ -84,7 +84,7 @@ class AutomationTask(BaseModel):
             "folder_id": self.folder_id,
             "trigger_type": self.trigger_type,
             "cron_expression": self.cron_expression,
-            "webhook_token": self.webhook_token,
+
             "environment_id": self.environment_id,
             "loop_count": self.loop_count if self.loop_count is not None else 1,
             "fail_strategy": self.fail_strategy or "continue",
@@ -99,7 +99,7 @@ class AutomationTask(BaseModel):
 class AutomationTaskCase(BaseModel):
     """任务-用例/接口关联模型。
 
-    三种引用方式互斥（按优先级 case_mgmt_id > case_id > api_id 解析）：
+    引用方式互斥；新导入只允许 api_id 或 case_id：
     - api_id：直接挂"接口"作为执行步骤
     - case_id：挂"接口测试用例"（test_cases 表）
     - case_mgmt_id：挂"测试用例管理"项（暂未在引擎层实现）
@@ -111,6 +111,7 @@ class AutomationTaskCase(BaseModel):
     case_id = db.Column(db.Integer, db.ForeignKey("test_cases.id"), nullable=True, comment="API测试用例ID")
     case_mgmt_id = db.Column(db.Integer, db.ForeignKey("test_case_management.id"), nullable=True, comment="测试用例管理ID")
     api_id = db.Column(db.Integer, db.ForeignKey("apis.id"), nullable=True, comment="直接关联的接口ID")
+    enabled = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     sort_order = db.Column(db.Integer, default=0, comment="执行顺序")
 
     @property
@@ -133,6 +134,7 @@ class AutomationTaskCase(BaseModel):
             "case_mgmt_id": self.case_mgmt_id,
             "api_id": self.api_id,
             "ref_type": self.ref_type,
+            "enabled": self.enabled,
             "sort_order": self.sort_order,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S"),
             "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S"),

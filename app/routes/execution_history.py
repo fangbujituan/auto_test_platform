@@ -58,7 +58,7 @@ class ExecutionListView(MethodView):
 
         return jsonify({
             "code": 0,
-            "data": [host.legacy_execution_data(e) for e in pagination.items],
+            "data": [host.legacy_execution_data(e, include_result=False) for e in pagination.items],
             "total": pagination.total,
             "page": pagination.page,
             "per_page": pagination.per_page,

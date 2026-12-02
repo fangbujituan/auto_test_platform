@@ -240,14 +240,7 @@
             <el-empty v-else description="尚无断言执行结果，不代表验证通过" :image-size="50" />
           </el-tab-pane>
           <el-tab-pane label="执行日志" name="scripts">
-            <div v-for="(script, index) in responseData.info?.scripts || []" :key="index" class="script-result">
-              <strong>{{ script.phase === 'pre' ? '前置脚本' : '后置脚本' }}</strong>
-              <span> · {{ ({ completed: '执行完成', error: '执行错误', skipped: '已跳过' })[script.status] }} · {{ script.duration_ms ?? 0 }} ms</span>
-              <pre v-for="(log, n) in script.logs" :key="n">第 {{ log.line }} 行：{{ log.message }}</pre>
-              <p v-if="script.error" class="script-error">{{ script.error }}</p>
-              <p v-if="script.reason">{{ script.reason }}</p>
-            </div>
-            <el-empty v-if="!responseData.info?.scripts?.length" description="暂无脚本执行记录" :image-size="50" />
+            <ApiScriptResults :scripts="responseData.info?.scripts || []" />
           </el-tab-pane>
           <el-tab-pane label="Info" name="info">
             <div v-if="responseData.info || responseData.requestInfo || responseData.body" class="response-info">
@@ -299,6 +292,7 @@
 </template>
 
 <script setup>
+import ApiScriptResults from './ApiScriptResults.vue'
 import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { FolderOpened, Clock, RefreshRight, ArrowRight, DocumentChecked } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'

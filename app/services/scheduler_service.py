@@ -97,7 +97,13 @@ class SchedulerService:
         """
         if not expression or not isinstance(expression, str):
             return False
-        return croniter.is_valid(expression)
+        if len(expression.split()) != 5 or not croniter.is_valid(expression):
+            return False
+        try:
+            SchedulerService._parse_cron(expression)
+        except (ValueError, TypeError):
+            return False
+        return True
 
     # ------ 内部方法 ------
 
@@ -169,7 +175,8 @@ class SchedulerService:
                     DuplicateExecutionError,
                 )
                 executor = AutomationExecutor()
-                if self._app.config.get("API_ENGINE_V2_ENABLED", False):
+                from app.services.api_engine_host import automation_enabled
+                if automation_enabled(self._app.config):
                     from app.models.automation import AutomationTask
                     from app.models.base import db
                     task = db.session.get(AutomationTask, task_id)

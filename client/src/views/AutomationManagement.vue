@@ -22,12 +22,13 @@
       />
 
       <!-- 右侧详情面板 -->
-      <div class="right-area">
+      <div class="right-area" v-loading="taskLoading">
         <div v-if="!currentTask" class="empty-state">
           <el-empty description="请选择一个自动化任务查看详情" :image-size="120" />
         </div>
         <automation-detail-panel
           v-else
+          ref="detailRef"
           :task="currentTask"
           :cases="currentCases"
           :environments="environmentList"
@@ -36,13 +37,17 @@
           @save="handleSaveTask"
           @execute="handleExecuteCurrent"
           @show-history="showHistory(currentTask)"
-          @import-api="importDialogVisible = true"
+          @import-api="openImport('api')"
+          @import-case="openImport('case')"
+          @toggle-step="handleToggleStep"
           @remove-case="handleRemoveCase"
           @reorder-cases="handleReorderCases"
         />
         <div v-if="activeRun" class="managed-run-status">
           <el-tag :type="runPresentation(activeRun).type">{{ runPresentation(activeRun).label }}</el-tag>
           <span>验证：{{ runPresentation(activeRun).verdictLabel }}</span>
+          <span>步骤：{{ activeRun.result?.steps?.length ?? 0 }} / {{ activeRun.source?.planned_steps ?? 'N/A' }}</span>
+          <el-button size="small" @click="showExecDetail({ id: activeRun.legacy_execution_id })">查看报告</el-button>
           <span>报告：{{ activeRun.report_status || 'pending' }}</span>
           <el-button v-if="runPresentation(activeRun).canCancel" size="small" @click="handleCancelRun(activeRun)">取消运行</el-button>
         </div>
@@ -103,8 +108,12 @@
     <import-api-dialog
       v-model:visible="importDialogVisible"
       :project-id="projectId"
+      :kind="importKind"
+      :submitting="importSubmitting"
       @confirm="handleImportConfirm"
     />
+
+    <automation-run-dialog v-model:visible="runDialogVisible" :task="currentTask" :project-id="projectId" :dirty="!!detailRef?.dirty" :environments="environmentList" :save-draft="saveDraft" @accepted="handleRunAccepted" />
 
     <!-- 执行历史对话框 -->
     <el-dialog
@@ -120,10 +129,10 @@
         </el-card>
         <el-card shadow="never" class="stat-card">
           <div class="stat-value">{{ formatRate(statistics.avg_pass_rate) }}</div>
-          <div class="stat-label">平均通过率</div>
+          <div class="stat-label">各次有效通过率的平均值（样本 {{ statistics.verified_execution_count ?? 0 }} 次）</div>
         </el-card>
         <el-card shadow="never" class="stat-card">
-          <div class="stat-value">{{ statistics.avg_duration?.toFixed(1) || 0 }}s</div>
+          <div class="stat-value">{{ statistics.avg_duration == null ? 'N/A' : statistics.avg_duration.toFixed(1) + 's' }}</div>
           <div class="stat-label">平均耗时</div>
         </el-card>
       </div>
@@ -175,49 +184,15 @@
 
     <!-- 执行详情对话框 -->
     <el-dialog v-model="execDialogVisible" title="执行详情" width="850px" destroy-on-close>
-      <div v-if="execDetail">
-        <el-descriptions :column="3" border size="small">
-          <el-descriptions-item label="状态">
-            <el-tag :type="runPresentation(execDetail).type" size="small">{{ runPresentation(execDetail).label }}</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ execDetail.duration ? execDetail.duration.toFixed(1) + 's' : '-' }}</el-descriptions-item>
-          <el-descriptions-item label="用例总数">{{ execDetail.total_cases }}</el-descriptions-item>
-          <el-descriptions-item label="通过">
-            <span style="color: #67c23a; font-weight: 600">{{ execDetail.passed_count }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="失败">
-            <span style="color: #f56c6c; font-weight: 600">{{ execDetail.failed_count }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="错误">
-            <span style="color: #e6a23c; font-weight: 600">{{ execDetail.error_count }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="门禁">{{ execDetail.gate || 'blocked' }}</el-descriptions-item>
-          <el-descriptions-item label="报告">{{ execDetail.report_status || 'unknown' }}</el-descriptions-item>
-          <el-descriptions-item label="验证完整度">{{ formatRate(execDetail.stats?.completeness) }}</el-descriptions-item>
-          <el-descriptions-item label="HTTP 尝试">{{ execDetail.stats?.attempts ?? 'N/A' }}</el-descriptions-item>
-        </el-descriptions>
-        <el-table :data="execDetail.details || []" stripe style="margin-top: 16px" size="small">
-          <el-table-column prop="case_name" label="用例名称" min-width="180" show-overflow-tooltip />
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">
-              <el-tag :type="caseStatusType(row.status)" size="small">{{ row.status }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="actual_status" label="HTTP状态码" width="110" align="center" />
-          <el-table-column prop="duration" label="耗时" width="90">
-            <template #default="{ row }">{{ row.duration ? row.duration.toFixed(2) + 's' : '-' }}</template>
-          </el-table-column>
-          <el-table-column prop="error_message" label="错误信息" min-width="200" show-overflow-tooltip />
-        </el-table>
-      </div>
+      <automation-report v-if="execDetail" :report="execDetail" :project-id="projectId" />
       <el-empty v-else description="加载中..." />
     </el-dialog>
   </main-layout>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed, onMounted } from 'vue'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import MainLayout from '../components/MainLayout.vue'
@@ -225,46 +200,33 @@ import ProjectSidebar from '../components/ProjectSidebar.vue'
 import AutomationFolderTree from '../components/automation/AutomationFolderTree.vue'
 import AutomationDetailPanel from '../components/automation/AutomationDetailPanel.vue'
 import ImportApiDialog from '../components/automation/ImportApiDialog.vue'
+import AutomationReport from '../components/automation/AutomationReport.vue'
+import AutomationRunDialog from '../components/automation/AutomationRunDialog.vue'
+import { useAutomationRun } from '../composables/useAutomationRun'
 
 import {
   getAutomation, createAutomation, updateAutomation, deleteAutomation,
   executeAutomation, getExecutions, getExecutionDetail, getExecutionStatistics,
-  importAutomationCases, deleteAutomationCase, reorderAutomationCases
+  importAutomationCases, deleteAutomationCase, reorderAutomationCases, getAutomationCases, updateAutomationStep
 } from '../api/automation'
 import { getAutomationFolderTree, createFolder, updateFolder, deleteFolder } from '../api/folder'
 import { getEnvironments } from '../api/envVariable'
-import { cancelEngineRun, submissionFor, waitForEngineResult } from '../api/apiEngine'
 import { runPresentation, formatRate } from '../utils/apiEngine'
 
 const route = useRoute()
+const router = useRouter()
 const projectId = computed(() => parseInt(route.params.projectId))
 const projectName = computed(() => route.query.projectName || '项目详情')
-const activeRun = ref(null)
-let runWatcher = null
-
-const watchRun = async (runId, taskId) => {
-  runWatcher?.abort()
-  const controller = new AbortController()
-  runWatcher = controller
-  try {
-    const result = await waitForEngineResult(runId, { signal: controller.signal,
-      onUpdate: run => { activeRun.value = run } })
-    if (result) {
-      submissionFor(`automation:${taskId}`).clear()
-      if (historyDialogVisible.value) await Promise.all([loadExecutions(), loadStatistics(taskId)])
-    }
-  } catch (error) {
-    if (!controller.signal.aborted) ElMessage.warning('查询暂时中断，可从执行历史恢复；请勿重复提交')
-  }
+const { activeRun, watchRun, restore: restoreRun, reset: resetRun, cancel: cancelRun } = useAutomationRun(
+  () => ElMessage.warning('运行查询暂时中断，可重新选择任务恢复；请勿重复提交'))
+const detailRef = ref(null)
+const runDialogVisible = ref(false)
+const saveDraft = () => handleSaveTask(detailRef.value.getDraft())
+const handleRunAccepted = ({ taskId, run }) => {
+  if (currentTask.value?.id !== taskId) return
+  if (run?.run_id) { resetRun(taskId); activeRun.value = run; watchRun(run.run_id, taskId) }
+  else showHistory(currentTask.value)
 }
-
-const handleCancelRun = async run => {
-  const response = await cancelEngineRun(run.run_id)
-  activeRun.value = response.data
-  watchRun(run.run_id, run.task_id || currentTask.value?.id)
-}
-
-onUnmounted(() => runWatcher?.abort())
 
 // ============ 目录树 ============
 const treeRef = ref(null)
@@ -309,94 +271,104 @@ const loadEnvironments = async () => {
 const currentTask = ref(null)
 const currentCases = ref([])
 const saving = ref(false)
+const taskLoading = ref(false)
 
+let selectionVersion = 0
 const loadTaskDetail = async (taskId) => {
+  const version = ++selectionVersion
+  taskLoading.value = true
+  resetRun(taskId)
   try {
     const res = await getAutomation(projectId.value, taskId)
+    if (version !== selectionVersion) return
     currentTask.value = res.data
     currentCases.value = res.data?.cases || []
+    router.replace({ query: { ...route.query, task_id: String(taskId) } })
     treeRef.value?.setCurrentKey(`automation_${taskId}`)
-    runWatcher?.abort()
-    activeRun.value = null
-    const pending = submissionFor(`automation:${taskId}`)
-    if (pending.run_id) watchRun(pending.run_id, taskId)
+    restoreRun(projectId.value, taskId)
   } catch (e) {
     console.error('加载任务详情失败:', e)
     ElMessage.error('加载任务详情失败')
+  } finally {
+    if (version === selectionVersion) taskLoading.value = false
   }
 }
 
-const handleSelectTask = (data) => {
-  if (!data?.raw_id) return
-  loadTaskDetail(data.raw_id)
+const handleSelectTask = async (data) => {
+  if (saving.value || !data?.raw_id || data.raw_id === currentTask.value?.id) return
+  if (detailRef.value?.dirty) {
+    try { await ElMessageBox.confirm('当前修改尚未保存，切换将放弃这些修改。', '未保存配置', { confirmButtonText: '放弃并切换', cancelButtonText: '留在当前任务' }) }
+    catch { return }
+  }
+  await loadTaskDetail(data.raw_id)
 }
 
 const handleSaveTask = async (formData) => {
   if (!currentTask.value) return
+  if (!formData.name?.trim()) { ElMessage.warning('请输入任务名称'); return false }
+  const taskId = currentTask.value.id
   saving.value = true
   try {
     const payload = { ...formData }
     if (payload.trigger_type !== 'cron') delete payload.cron_expression
-    await updateAutomation(projectId.value, currentTask.value.id, payload)
+    await updateAutomation(projectId.value, taskId, payload)
     ElMessage.success('保存成功')
-    await loadTaskDetail(currentTask.value.id)
+    if (currentTask.value?.id === taskId) await loadTaskDetail(taskId)
     await loadTree()
+    return true
   } catch (e) {
     console.error('保存失败:', e)
+    return false
   } finally {
     saving.value = false
   }
 }
 
-const handleExecuteCurrent = async () => {
-  if (!currentTask.value) return
-  try {
-    await ElMessageBox.confirm(`确定执行任务「${currentTask.value.name}」吗？`, '执行确认', {
-      type: 'info',
-      confirmButtonText: '执行',
-      cancelButtonText: '取消'
-    })
-    const taskId = currentTask.value.id
-    const response = await executeAutomation(taskId)
-    if (response.data?.run_id) {
-      activeRun.value = response.data
-      ElMessage.info('执行已接受，可查看运行状态')
-      watchRun(response.data.run_id, taskId)
-    } else {
-      ElMessage.info('执行结果已返回')
-      showHistory(currentTask.value)
-    }
-  } catch (e) {
-    if (e !== 'cancel') console.error(e)
-  }
-}
+const handleExecuteCurrent = () => { if (currentTask.value) runDialogVisible.value = true }
 
 // ============ 步骤管理 ============
 const importDialogVisible = ref(false)
+const importKind = ref('api')
+const importSubmitting = ref(false)
+let importTaskId = null
+const openImport = kind => { importKind.value = kind; importTaskId = currentTask.value.id; importDialogVisible.value = true }
+const reloadSteps = async taskId => {
+  const response = await getAutomationCases(projectId.value, taskId)
+  if (currentTask.value?.id === taskId) currentCases.value = response.data || []
+}
+const handleToggleStep = async (row, enabled) => {
+  const taskId = currentTask.value.id
+  await updateAutomationStep(projectId.value, taskId, row.id, { enabled })
+  await reloadSteps(taskId)
+}
 
 const handleImportConfirm = async (items) => {
   if (!currentTask.value) {
     ElMessage.warning('请先选择一个任务')
     return
   }
+  if (importSubmitting.value) return
+  const taskId = importTaskId
+  importSubmitting.value = true
   try {
-    await importAutomationCases(projectId.value, currentTask.value.id, {
+    await importAutomationCases(projectId.value, taskId, {
       items, append: true
     })
     ElMessage.success(`已导入 ${items.length} 个步骤`)
     importDialogVisible.value = false
-    await loadTaskDetail(currentTask.value.id)
+    await reloadSteps(taskId)
   } catch (e) {
     console.error('导入失败:', e)
-  }
+  } finally { importSubmitting.value = false }
 }
 
 const handleRemoveCase = async (row) => {
   if (!currentTask.value) return
+  const taskId = currentTask.value.id
   try {
-    await deleteAutomationCase(projectId.value, currentTask.value.id, row.id)
+    await deleteAutomationCase(projectId.value, taskId, row.id)
     ElMessage.success('已移除')
-    await loadTaskDetail(currentTask.value.id)
+    await reloadSteps(taskId)
   } catch (e) {
     console.error('移除失败:', e)
   }
@@ -404,14 +376,15 @@ const handleRemoveCase = async (row) => {
 
 const handleReorderCases = async (newList) => {
   if (!currentTask.value) return
+  const taskId = currentTask.value.id
   // 预先 UI 排序，调接口同步
   currentCases.value = newList
   const order = newList.map((row, idx) => ({ id: row.id, sort_order: idx + 1 }))
   try {
-    await reorderAutomationCases(projectId.value, currentTask.value.id, order)
+    await reorderAutomationCases(projectId.value, taskId, order)
   } catch (e) {
     console.error('调整顺序失败:', e)
-    await loadTaskDetail(currentTask.value.id)
+    await reloadSteps(taskId)
   }
 }
 
@@ -523,13 +496,8 @@ const submitNewTask = async () => {
 const handleTaskAction = async ({ command, data }) => {
   if (!data?.raw_id) return
   if (command === 'execute') {
-    try {
-      await ElMessageBox.confirm(`确定执行任务「${data.name}」吗？`, '执行确认', {
-        type: 'info', confirmButtonText: '执行', cancelButtonText: '取消'
-      })
-      await executeAutomation(data.raw_id)
-      ElMessage.success('执行已触发')
-    } catch (e) { if (e !== 'cancel') console.error(e) }
+    await handleSelectTask(data)
+    if (currentTask.value?.id === data.raw_id) runDialogVisible.value = true
   } else if (command === 'history') {
     showHistory({ id: data.raw_id, name: data.name })
   } else if (command === 'delete') {
@@ -540,6 +508,8 @@ const handleTaskAction = async ({ command, data }) => {
       await deleteAutomation(projectId.value, data.raw_id)
       ElMessage.success('已删除')
       if (currentTask.value?.id === data.raw_id) {
+        resetRun()
+        selectionVersion += 1
         currentTask.value = null
         currentCases.value = []
       }
@@ -568,11 +538,14 @@ const showHistory = async (task) => {
 
 const loadExecutions = async () => {
   if (!historyTask.value) return
+  const taskId = historyTask.value.id
+  const page = historyPage.value
   historyLoading.value = true
   try {
-    const res = await getExecutions(historyTask.value.id, {
+    const res = await getExecutions(taskId, {
       page: historyPage.value, per_page: 10
     })
+    if (historyTask.value?.id !== taskId || historyPage.value !== page) return
     executionList.value = res.data || []
     historyTotal.value = res.total || 0
   } catch (e) { console.error(e) }
@@ -582,32 +555,43 @@ const loadExecutions = async () => {
 const loadStatistics = async (taskId) => {
   try {
     const res = await getExecutionStatistics(taskId)
-    statistics.value = res.data
+    if (historyTask.value?.id === taskId) statistics.value = res.data
   } catch (e) { console.error(e) }
 }
 
 const execDialogVisible = ref(false)
 const execDetail = ref(null)
+let detailVersion = 0
 const showExecDetail = async (row) => {
+  const version = ++detailVersion
   execDialogVisible.value = true
   execDetail.value = null
   try {
     const res = await getExecutionDetail(row.id)
-    execDetail.value = res.data
+    if (version === detailVersion) execDetail.value = res.data
   } catch (e) { console.error(e) }
 }
 
+const handleCancelRun = async run => {
+  await cancelRun(run)
+  if (historyDialogVisible.value) await loadExecutions()
+}
+
+onBeforeRouteLeave(async () => {
+  if (!detailRef.value?.dirty) return true
+  try { await ElMessageBox.confirm('当前配置尚未保存，确定离开？', '未保存配置'); return true }
+  catch { return false }
+})
+
 // ============ 标签辅助 ============
 const triggerLabel = (t) => ({ manual: '手动', cron: '定时', webhook: 'Webhook' })[t] || t || '-'
-
-const caseStatusType = (status) => ({
-  passed: 'success', failed: 'danger', error: 'warning', skipped: 'info'
-})[status] || 'info'
 
 // ============ 初始化 ============
 onMounted(() => {
   loadTree()
   loadEnvironments()
+  const taskId = Number(route.query.task_id)
+  if (Number.isInteger(taskId) && taskId > 0) loadTaskDetail(taskId)
 })
 </script>
 

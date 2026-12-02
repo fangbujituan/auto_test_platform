@@ -57,15 +57,22 @@ class AutomationExecutor:
             DuplicateExecutionError: 任务正在执行中
             ValueError:              任务不存在
         """
-        if current_app.config.get("API_ENGINE_V2_ENABLED", False):
-            from app.services import api_engine_host as host
+        from app.services import api_engine_host as host
+        if host.automation_enabled():
             task, payload, env_id = host.payload_for_automation(task_id, environment_id)
             record, _ = host.run_sync(payload, project_id=task.project_id,
                                      actor_key=actor_key or f"legacy:{trigger_source}",
                                      idempotency_key=idempotency_key or uuid4().hex,
                                      environment_id=env_id, task_id=task.id,
-                                     source={"type": "automation", "id": task.id}, trigger_source=trigger_source)
+                                     source={**payload["source"], "environment_id": env_id}, trigger_source=trigger_source)
             return db.session.get(TaskExecution, record.legacy_execution_id)
+
+        task, payload, env_id = host.payload_for_automation(task_id, environment_id)
+        envelope = host.prepare(payload, task.project_id, env_id)
+        context = host.context_for(envelope)
+        validation = host.engine_factory().validate(envelope["payload"], context=context)
+        if not validation.get("valid"):
+            raise host.HostError("invalid_spec", "执行前校验失败", 422, validation)
 
         # 1. 重复触发保护（旧入口兼容）
         if self._check_running(task_id):
@@ -83,6 +90,7 @@ class AutomationExecutor:
                 task_id=task_id,
                 environment_id=environment_id,
                 trigger_source=trigger_source,
+                prepared_payload=envelope["payload"], prepared_context=context,
             )
             return execution
 
@@ -111,7 +119,7 @@ class AutomationExecutor:
         task, payload, env_id = host.payload_for_automation(task_id, environment_id)
         return host.submit(payload, project_id=task.project_id, actor_key=actor_key,
                            idempotency_key=idempotency_key, environment_id=env_id,
-                           task_id=task.id, source={"type": "automation", "id": task.id},
+                           task_id=task.id, source={**payload["source"], "environment_id": env_id},
                            trigger_source=trigger_source)
 
     # ------------------------------------------------------------------

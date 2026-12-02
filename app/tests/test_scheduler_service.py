@@ -32,6 +32,8 @@ class TestValidateCron:
         invalid = [
             "",
             "not a cron",
+            "* * * * * *",
+            "0 0 * * 7",
             "60 * * * *",
             "* 25 * * *",
             "* * 32 * *",
@@ -58,7 +60,7 @@ class TestAddAndRemoveJob:
         svc.scheduler.start()
         try:
             svc.add_cron_job(42, "*/10 * * * *")
-            job = svc.scheduler.get_job("automation_task_42")
+            job = next((j for j in svc.scheduler.get_jobs() if j.id.startswith("automation_task_42_")), None)
             assert job is not None
         finally:
             svc.scheduler.shutdown(wait=False)
@@ -73,7 +75,7 @@ class TestAddAndRemoveJob:
             jobs = svc.scheduler.get_jobs()
             matching = [
                 j for j in jobs
-                if j.id == "automation_task_1"
+                if j.id.startswith("automation_task_1_")
             ]
             assert len(matching) == 1
         finally:
@@ -86,7 +88,7 @@ class TestAddAndRemoveJob:
         try:
             svc.add_cron_job(7, "0 0 * * *")
             svc.remove_job(7)
-            job = svc.scheduler.get_job("automation_task_7")
+            job = next((j for j in svc.scheduler.get_jobs() if j.id.startswith("automation_task_7_")), None)
             assert job is None
         finally:
             svc.scheduler.shutdown(wait=False)
@@ -135,9 +137,7 @@ class TestRestoreJobs:
         svc = SchedulerService()
         svc.init_app(app)
         try:
-            job = svc.scheduler.get_job(
-                f"automation_task_{task_id}"
-            )
+            job = next((j for j in svc.scheduler.get_jobs() if j.id.startswith(f"automation_task_{task_id}_")), None)
             assert job is not None
         finally:
             svc.scheduler.shutdown(wait=False)

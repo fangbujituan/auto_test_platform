@@ -9,14 +9,16 @@
           size="small"
           class="name-input"
           spellcheck="false"
+          :disabled="saving || !task?.permissions?.update"
         />
         <el-tag v-if="task?.task_no" size="small" type="info">{{ task.task_no }}</el-tag>
         <el-tag v-if="form.status === 0" size="small" type="warning">已禁用</el-tag>
       </div>
       <div class="header-right">
+        <el-tag v-if="dirty" type="warning" size="small">未保存</el-tag>
         <el-button :icon="Clock" size="small" @click="emit('show-history')">历史</el-button>
-        <el-button :icon="VideoPlay" size="small" type="success" @click="emit('execute')">执行</el-button>
-        <el-button :icon="Check" size="small" type="primary" :loading="saving" @click="onSave">保存</el-button>
+        <el-button :icon="VideoPlay" size="small" type="success" :disabled="!task?.permissions?.execute || task?.status !== 1 || saving" @click="emit('execute')">执行</el-button>
+        <el-button :icon="Check" size="small" type="primary" :loading="saving" :disabled="!task?.permissions?.update" @click="onSave">保存</el-button>
       </div>
     </div>
 
@@ -24,7 +26,7 @@
       <!-- 基础配置 -->
       <el-card shadow="never" class="section-card">
         <template #header><div class="section-title">基础信息</div></template>
-        <el-form label-width="100px" label-position="right" size="small">
+        <el-form :disabled="saving || !task?.permissions?.update" label-width="100px" label-position="right" size="small">
           <el-form-item label="任务描述">
             <el-input
               v-model="form.description"
@@ -60,7 +62,7 @@
       <!-- 触发方式 -->
       <el-card shadow="never" class="section-card">
         <template #header><div class="section-title">触发方式</div></template>
-        <el-form label-width="100px" label-position="right" size="small">
+        <el-form :disabled="saving || !task?.permissions?.update" label-width="100px" label-position="right" size="small">
           <el-row :gutter="16">
             <el-col :span="12">
               <el-form-item label="触发方式">
@@ -74,6 +76,7 @@
             <el-col v-if="form.trigger_type === 'cron'" :span="12">
               <el-form-item label="Cron 表达式">
                 <el-input v-model="form.cron_expression" placeholder="例如 */5 * * * *" />
+                <span>调度时区：{{ task?.scheduler_timezone || '未知' }}；星期数字 0=周一、6=周日；错过的调度合并执行。</span>
               </el-form-item>
             </el-col>
             <el-col v-if="form.trigger_type === 'webhook' && task?.webhook_token" :span="24">
@@ -83,6 +86,7 @@
                     <el-button @click="copyWebhook">复制</el-button>
                   </template>
                 </el-input>
+                <span>POST 请求，JSON：{ "execution_version": "2.0" }；Idempotency-Key 在重试时复用，新运行使用新值。</span>
               </el-form-item>
             </el-col>
           </el-row>
@@ -92,7 +96,7 @@
       <!-- 执行配置 -->
       <el-card shadow="never" class="section-card">
         <template #header><div class="section-title">执行配置</div></template>
-        <el-form label-width="100px" label-position="right" size="small">
+        <el-form :disabled="saving || !task?.permissions?.update" label-width="100px" label-position="right" size="small">
           <el-row :gutter="16">
             <el-col :span="8">
               <el-form-item label="执行环境">
@@ -136,14 +140,15 @@
           <div class="section-title-row">
             <div class="section-title">执行步骤（{{ cases.length }}）</div>
             <div>
-              <el-button :icon="Connection" size="small" type="primary" @click="emit('import-api')">
+              <el-button :icon="Connection" size="small" type="primary" :disabled="!task?.permissions?.update" @click="emit('import-api')">
                 导入接口
               </el-button>
-              <el-button size="small" disabled title="开发中">导入接口用例</el-button>
+              <el-button size="small" :disabled="!task?.permissions?.update" @click="emit('import-case')">导入接口用例</el-button>
             </div>
           </div>
         </template>
         <el-table :data="cases" size="small" row-key="id" stripe empty-text="暂无步骤，点击「导入接口」添加">
+          <el-table-column label="启用" width="70"><template #default="{ row }"><el-switch :disabled="!task?.permissions?.update" :model-value="row.enabled !== false" @change="emit('toggle-step', row, $event)" /></template></el-table-column>
           <el-table-column label="顺序" width="70" align="center">
             <template #default="{ $index }">{{ $index + 1 }}</template>
           </el-table-column>
@@ -164,10 +169,12 @@
           </el-table-column>
           <el-table-column label="名称" min-width="180" show-overflow-tooltip>
             <template #default="{ row }">
-              <span v-if="row.ref?.missing" class="missing-tip">关联资源已删除</span>
+              <span v-if="row.ref?.missing" class="missing-tip">关联资源不存在或已停用</span>
+              <a v-else-if="row.ref?.api_id" :href="`/projects/${task.project_id}?api_id=${row.ref.api_id}${row.ref.kind === 'case' ? '&case_id=' + row.ref.id : ''}`" target="_blank" rel="noopener">{{ row.ref.name }} ↗</a>
               <span v-else>{{ row.ref?.name || `#${row.id}` }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="校验 / 脚本" width="150"><template #default="{ row }">{{ row.ref?.assertions ?? 0 }} 条断言{{ row.ref?.pre_script ? ' · 前置' : '' }}{{ row.ref?.post_script ? ' · 后置' : '' }}</template></el-table-column>
           <el-table-column label="路径" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               {{ row.ref?.path || row.ref?.url || '-' }}
@@ -175,9 +182,9 @@
           </el-table-column>
           <el-table-column label="操作" width="140" align="center" fixed="right">
             <template #default="{ row, $index }">
-              <el-button :icon="Top" link size="small" :disabled="$index === 0" @click="moveCase($index, -1)" />
-              <el-button :icon="Bottom" link size="small" :disabled="$index === cases.length - 1" @click="moveCase($index, 1)" />
-              <el-button :icon="Delete" link type="danger" size="small" @click="removeCase(row)" />
+              <el-button :icon="Top" link size="small" :disabled="!task?.permissions?.update || $index === 0" @click="moveCase($index, -1)" />
+              <el-button :icon="Bottom" link size="small" :disabled="!task?.permissions?.update || $index === cases.length - 1" @click="moveCase($index, 1)" />
+              <el-button :icon="Delete" link type="danger" size="small" :disabled="!task?.permissions?.update" @click="removeCase(row)" />
             </template>
           </el-table-column>
         </el-table>
@@ -203,10 +210,13 @@ const props = defineProps({
 
 const emit = defineEmits([
   'save', 'execute', 'show-history', 'import-api',
-  'remove-case', 'reorder-cases'
+  'remove-case', 'reorder-cases', 'import-case', 'toggle-step'
 ])
 
 const advancedOpen = ref(['advanced'])
+const baseline = ref('')
+const dirty = computed(() => JSON.stringify(form) !== baseline.value)
+defineExpose({ dirty, getDraft: () => ({ ...form }) })
 
 const form = reactive({
   name: '',
@@ -235,6 +245,7 @@ const syncFromTask = (task) => {
     interval_seconds: task.interval_seconds ?? 0,
     fail_strategy: task.fail_strategy || 'continue'
   })
+  baseline.value = JSON.stringify(form)
 }
 
 watch(() => props.task, (val) => syncFromTask(val), { immediate: true, deep: false })

@@ -1,10 +1,13 @@
 <template>
   <el-dialog
     :model-value="visible"
-    title="导入接口"
+    :title="kind === 'case' ? '导入接口用例' : '导入接口'"
     width="720px"
     append-to-body
     destroy-on-close
+    :close-on-click-modal="!submitting"
+    :close-on-press-escape="!submitting"
+    :show-close="!submitting"
     @update:model-value="(val) => emit('update:visible', val)"
   >
     <div class="import-api-dialog">
@@ -14,6 +17,7 @@
         clearable
         size="small"
         spellcheck="false"
+        @input="search"
       >
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
@@ -21,13 +25,13 @@
       <el-table
         ref="tableRef"
         v-loading="loading"
-        :data="filteredList"
+        :data="apiList"
         height="400"
         size="small"
         row-key="id"
         @selection-change="onSelectionChange"
       >
-        <el-table-column type="selection" width="48" />
+        <el-table-column type="selection" width="48" :reserve-selection="true" />
         <el-table-column prop="method" label="方法" width="80">
           <template #default="{ row }">
             <el-tag :type="methodTagType(row.method)" size="small">{{ row.method }}</el-tag>
@@ -37,13 +41,14 @@
         <el-table-column prop="path" label="路径" min-width="220" show-overflow-tooltip />
       </el-table>
 
+      <el-pagination v-model:current-page="page" :page-size="30" :total="total" layout="prev, pager, next, total" @current-change="loadApis" />
       <div class="footer-tip">
-        已选 <span class="num">{{ selected.length }}</span> 个接口
+        已选 <span class="num">{{ selected.length }}</span> 个步骤
       </div>
     </div>
 
     <template #footer>
-      <el-button @click="emit('update:visible', false)">取消</el-button>
+      <el-button :disabled="submitting" @click="emit('update:visible', false)">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="selected.length === 0" @click="submit">
         导入
       </el-button>
@@ -52,72 +57,65 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
-import { getApis } from '../../api/api'
+import { getAutomationSources } from '../../api/automation'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
-  projectId: { type: [Number, String], required: true }
+  projectId: { type: [Number, String], required: true },
+  kind: { type: String, default: 'api' },
+  submitting: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:visible', 'confirm'])
 
 const loading = ref(false)
-const submitting = ref(false)
+const page = ref(1)
+const total = ref(0)
+let generation = 0
+let timer
+onUnmounted(() => { clearTimeout(timer); generation += 1 })
+const search = () => { clearTimeout(timer); timer = setTimeout(() => { page.value = 1; loadApis() }, 250) }
 const apiList = ref([])
 const selected = ref([])
 const keyword = ref('')
 const tableRef = ref(null)
-
-const filteredList = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  if (!kw) return apiList.value
-  return apiList.value.filter(it => {
-    return (
-      (it.name || '').toLowerCase().includes(kw) ||
-      (it.path || '').toLowerCase().includes(kw) ||
-      (it.method || '').toLowerCase().includes(kw)
-    )
-  })
-})
 
 const onSelectionChange = (rows) => {
   selected.value = rows
 }
 
 const loadApis = async () => {
+  const version = ++generation
   loading.value = true
   try {
-    const res = await getApis(props.projectId, { per_page: 1000 })
+    const res = await getAutomationSources(props.projectId, { kind: props.kind, keyword: keyword.value, page: page.value, per_page: 30 })
+    if (version !== generation) return
+    total.value = res.total || 0
     apiList.value = res.data || res || []
   } catch (e) {
     console.error('加载接口列表失败:', e)
     ElMessage.error('加载接口列表失败')
   } finally {
-    loading.value = false
+    if (version === generation) loading.value = false
   }
 }
 
 watch(() => props.visible, (val) => {
   if (val) {
     keyword.value = ''
+    page.value = 1
     selected.value = []
     if (tableRef.value) tableRef.value.clearSelection()
     loadApis()
-  }
+  } else { generation += 1; clearTimeout(timer) }
 })
 
-const submit = async () => {
-  if (selected.value.length === 0) return
-  submitting.value = true
-  try {
-    const items = selected.value.map(api => ({ kind: 'api', id: api.id }))
-    emit('confirm', items)
-  } finally {
-    submitting.value = false
-  }
+const submit = () => {
+  if (!selected.value.length || props.submitting) return
+  emit('confirm', selected.value.map(row => ({ kind: props.kind, id: row.id })))
 }
 
 const methodTagType = (method) => {

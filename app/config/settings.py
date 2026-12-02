@@ -48,6 +48,7 @@ class Config:
 
     # Opt in only after readers and the additive API engine migration are ready.
     API_ENGINE_V2_ENABLED = os.getenv("API_ENGINE_V2_ENABLED", "false").lower() in {"1", "true", "yes"}
+    AUTOMATION_ENGINE_ENABLED = os.getenv("AUTOMATION_ENGINE_ENABLED", "false").lower() in {"1", "true", "yes"}
     API_ENGINE_STORAGE_KEY = os.getenv("API_ENGINE_STORAGE_KEY")
     API_ENGINE_DOMAIN = os.getenv("API_ENGINE_DOMAIN", "atp")
     API_ENGINE_WORKER_ENABLED = os.getenv("API_ENGINE_WORKER_ENABLED", "true").lower() in {"1", "true", "yes"}

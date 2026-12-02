@@ -5,6 +5,8 @@
 创建时间: 2026-01-20
 """
 import secrets
+import math
+from app.services import automation_plans
 
 from flask import request, jsonify
 from flask.views import MethodView
@@ -13,13 +15,12 @@ from app.models.base import db
 from app.models.automation import (
     AutomationTask,
     AutomationTaskCase,
-    TaskExecution,
     generate_task_no,
 )
 from app.models.api import Api
 from app.models.api_folder import ApiFolder
 from app.models.env_variable import Environment
-from app.utils.permission import check_project_permission, require_permission
+from app.utils.permission import check_project_permission, require_permission, get_current_user, has_project_permission
 from app.services.scheduler_service import SchedulerService
 from app.services.automation_executor import AutomationExecutor, DuplicateExecutionError
 from app.schemas.common import MessageResponseSchema
@@ -53,6 +54,15 @@ scheduler = LocalProxy(lambda: current_app.extensions["automation_scheduler"])
 # 工具函数
 # =============================================================
 
+def _body():
+    value = request.get_json(silent=True)
+    if value is None and not request.data:
+        return {}
+    if not isinstance(value, dict):
+        raise automation_plans.invalid('请求体必须为 JSON 对象')
+    return value
+
+
 _VALID_FAIL_STRATEGY = {"continue", "stop"}
 
 
@@ -75,9 +85,11 @@ def _coerce_loop_count(value):
     """循环次数：>=1 的整数，缺省为 1。"""
     if value is None or value == "":
         return 1
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        return None
     try:
         n = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return n if n >= 1 else None
 
@@ -88,49 +100,26 @@ def _coerce_interval(value):
         return 0.0
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return v if v >= 0 else None
+    return v if math.isfinite(v) and v >= 0 and not isinstance(value, bool) else None
 
 
 def _enrich_task_case(tc):
-    """task_case → 含关联资源摘要的字典（前端展示用）。"""
     base = tc.to_dict()
-    ref = None
-    if tc.api_id:
-        api = Api.query.get(tc.api_id)
-        if api:
-            ref = {
-                "kind": "api",
-                "id": api.id,
-                "name": api.name,
-                "method": api.method,
-                "path": api.path,
-                "folder_id": api.folder_id,
-            }
-        else:
-            ref = {"kind": "api", "id": tc.api_id, "missing": True}
-    elif tc.case_id:
-        # 接口测试用例（test_cases 表）
-        try:
-            from app.models.case import TestCase
-            case = TestCase.query.get(tc.case_id)
-            if case:
-                ref = {
-                    "kind": "case",
-                    "id": case.id,
-                    "name": case.name,
-                    "method": case.method,
-                    "url": case.url,
-                }
-            else:
-                ref = {"kind": "case", "id": tc.case_id, "missing": True}
-        except Exception:
-            ref = {"kind": "case", "id": tc.case_id}
-    elif tc.case_mgmt_id:
-        ref = {"kind": "case_mgmt", "id": tc.case_mgmt_id}
-
-    base["ref"] = ref
+    ref = {"kind": tc.ref_type, "id": getattr(tc, f"{tc.ref_type}_id", None)}
+    from app.engine.api_engine.exceptions import LoaderError
+    try:
+        row = automation_plans.source(tc.ref_type, ref['id'], tc.task.project_id)
+        spec = automation_plans.request_spec(tc.ref_type, row, tc.task.project_id)
+        ref.update(name=row.name, method=spec.method, path=spec.url,
+                   api_id=row.id if tc.ref_type == "api" else row.api_id,
+                   assertions=sum(rule.enabled for rule in spec.assertions),
+                   pre_script=bool(spec.pre_script and spec.pre_script.get('enabled', True)),
+                   post_script=bool(spec.post_script and spec.post_script.get('enabled', True)))
+    except (api_engine_host.HostError, LoaderError, ValueError):
+        ref.update(missing=True)
+    base['ref'] = ref
     return base
 
 
@@ -197,10 +186,10 @@ class AutomationsView(MethodView):
     @check_project_permission('create')
     def post(self, project_id):
         """创建自动化任务。"""
-        data = request.get_json() or {}
+        data = _body()
 
         name = data.get("name")
-        if not name:
+        if not isinstance(name, str) or not name.strip() or len(name) > 200:
             return jsonify({
                 "code": 1,
                 "message": "任务名称不能为空"
@@ -253,6 +242,8 @@ class AutomationsView(MethodView):
             }), 400
 
         trigger_type = data.get("trigger_type", "manual")
+        if trigger_type not in {"manual", "cron", "webhook"} or type(data.get("status", 1)) is not int or data.get("status", 1) not in (0, 1):
+            raise automation_plans.invalid("触发方式或启用状态不合法")
 
         # Cron 表达式校验
         cron_expression = data.get("cron_expression")
@@ -293,7 +284,7 @@ class AutomationsView(MethodView):
             db.session.commit()
 
             # 注册 cron 调度
-            if trigger_type == "cron" and cron_expression:
+            if task.status == 1 and trigger_type == "cron" and cron_expression:
                 scheduler.add_cron_job(task.id, cron_expression)
 
             return jsonify({
@@ -329,10 +320,16 @@ class AutomationDetailView(MethodView):
             }), 404
 
         task_dict = task.to_dict()
+        task_dict['permissions'] = {action: has_project_permission(get_current_user(), project_id, f'automation:{action}')
+                                    for action in ('read', 'update', 'execute', 'delete')}
+        if task_dict['permissions']['update'] and task.trigger_type == 'webhook':
+            task_dict['webhook_token'] = task.webhook_token
+        task_dict['scheduler_timezone'] = str(scheduler.scheduler.timezone)
+
         # 附带关联用例/接口信息
         task_cases = AutomationTaskCase.query.filter_by(
             task_id=task.id
-        ).order_by(AutomationTaskCase.sort_order.asc()).all()
+        ).order_by(AutomationTaskCase.sort_order.asc(), AutomationTaskCase.id.asc()).all()
         task_dict["cases"] = [_enrich_task_case(tc) for tc in task_cases]
 
         return jsonify({"code": 0, "data": task_dict})
@@ -354,10 +351,12 @@ class AutomationDetailView(MethodView):
                 "message": "自动化任务不存在"
             }), 404
 
-        data = request.get_json() or {}
+        data = _body()
 
         # 名称唯一性校验（如果更新了名称）
         new_name = data.get("name")
+        if "name" in data and (not isinstance(new_name, str) or not new_name.strip() or len(new_name) > 200):
+            raise automation_plans.invalid("任务名称必须为 1～200 个字符")
         if new_name and new_name != task.name:
             dup = AutomationTask.query.filter_by(
                 project_id=project_id, name=new_name, is_deleted=0
@@ -414,13 +413,15 @@ class AutomationDetailView(MethodView):
         new_cron = data.get("cron_expression")
 
         # Cron 表达式校验
-        effective_trigger = new_trigger or task.trigger_type
+        effective_trigger = new_trigger if new_trigger is not None else task.trigger_type
+        if effective_trigger not in {"manual", "cron", "webhook"} or ("status" in data and (type(data["status"]) is not int or data["status"] not in (0, 1))):
+            raise automation_plans.invalid("触发方式或启用状态不合法")
         if effective_trigger == "cron":
             effective_cron = (
                 new_cron if new_cron is not None
                 else task.cron_expression
             )
-            if effective_cron and not SchedulerService.validate_cron(
+            if not effective_cron or not SchedulerService.validate_cron(
                 effective_cron
             ):
                 return jsonify({
@@ -448,16 +449,16 @@ class AutomationDetailView(MethodView):
             ):
                 task.webhook_token = secrets.token_urlsafe(32)
 
-            # 处理 trigger_type 变更的调度器同步
+            db.session.commit()
+
+            # 调度器只读取已经提交的任务配置
             effective_trigger = task.trigger_type
-            if effective_trigger == "cron" and task.cron_expression:
+            if task.status == 1 and effective_trigger == "cron" and task.cron_expression:
                 scheduler.add_cron_job(
                     task.id, task.cron_expression
                 )
-            elif old_trigger == "cron" and effective_trigger != "cron":
+            elif old_trigger == "cron":
                 scheduler.remove_job(task.id)
-
-            db.session.commit()
 
             return jsonify({
                 "code": 0,
@@ -479,7 +480,7 @@ class AutomationDetailView(MethodView):
     @require_permission("automation:delete")
     @check_project_permission('delete')
     def delete(self, project_id, task_id):
-        """软删除任务及关联执行历史。"""
+        """软删除任务，保留历史执行证据。"""
         task = AutomationTask.query.filter_by(
             id=task_id, project_id=project_id, is_deleted=0
         ).first()
@@ -491,11 +492,9 @@ class AutomationDetailView(MethodView):
 
         try:
             task.is_deleted = 1
+            db.session.commit()
 
-            # 标记关联的 TaskExecution 为已删除
-            TaskExecution.query.filter_by(
-                task_id=task.id
-            ).update({"status": "deleted"})
+            # 保留历史执行证据；删除任务只阻止未来执行。
 
             # 如果是 cron 类型，移除调度
             if task.trigger_type == "cron":
@@ -535,7 +534,7 @@ class AutomationCasesView(MethodView):
 
         task_cases = AutomationTaskCase.query.filter_by(
             task_id=task.id
-        ).order_by(AutomationTaskCase.sort_order.asc()).all()
+        ).order_by(AutomationTaskCase.sort_order.asc(), AutomationTaskCase.id.asc()).all()
 
         return jsonify({
             "code": 0,
@@ -566,110 +565,18 @@ class AutomationCasesView(MethodView):
         """
         task = AutomationTask.query.filter_by(
             id=task_id, project_id=project_id, is_deleted=0
-        ).first()
+        ).with_for_update().first()
         if not task:
             return jsonify({"code": 1, "message": "自动化任务不存在"}), 404
 
-        data = request.get_json() or {}
-        items = data.get("items") or []
-        if not isinstance(items, list) or not items:
-            return jsonify({
-                "code": 1, "message": "items 不能为空",
-            }), 400
-
-        append = bool(data.get("append", True))
-
-        # 计算起始排序
-        if append:
-            current_max = (
-                db.session.query(db.func.max(AutomationTaskCase.sort_order))
-                .filter(AutomationTaskCase.task_id == task.id)
-                .scalar()
-            )
-            start_order = (current_max or 0) + 1
-        else:
-            AutomationTaskCase.query.filter_by(task_id=task.id).delete()
-            db.session.flush()
-            start_order = 1
-
-        created = []
+        data = _body()
         try:
-            for offset, item in enumerate(items):
-                kind = (item.get("kind") or "").lower()
-                ref_id = item.get("id")
-                if not ref_id:
-                    return jsonify({
-                        "code": 1,
-                        "message": f"items[{offset}].id 不能为空",
-                    }), 400
-
-                if kind == "api":
-                    api = Api.query.filter_by(
-                        id=ref_id, project_id=project_id
-                    ).first()
-                    if not api:
-                        return jsonify({
-                            "code": 1,
-                            "message": f"接口不存在: id={ref_id}",
-                        }), 400
-                    tc = AutomationTaskCase(
-                        task_id=task.id,
-                        api_id=api.id,
-                        sort_order=start_order + offset,
-                    )
-                elif kind == "case":
-                    from app.models.case import TestCase
-                    case = TestCase.query.filter_by(
-                        id=ref_id, project_id=project_id
-                    ).first()
-                    if not case:
-                        return jsonify({
-                            "code": 1,
-                            "message": f"接口用例不存在: id={ref_id}",
-                        }), 400
-                    tc = AutomationTaskCase(
-                        task_id=task.id,
-                        case_id=case.id,
-                        sort_order=start_order + offset,
-                    )
-                elif kind == "case_mgmt":
-                    from app.models.test_case import TestCaseManagement
-                    cm = TestCaseManagement.query.filter_by(
-                        id=ref_id, project_id=project_id
-                    ).first()
-                    if not cm:
-                        return jsonify({
-                            "code": 1,
-                            "message": f"测试用例不存在: id={ref_id}",
-                        }), 400
-                    tc = AutomationTaskCase(
-                        task_id=task.id,
-                        case_mgmt_id=cm.id,
-                        sort_order=start_order + offset,
-                    )
-                else:
-                    return jsonify({
-                        "code": 1,
-                        "message": f"未知 kind: {kind}",
-                    }), 400
-
-                db.session.add(tc)
-                db.session.flush()
-                created.append(tc)
-
+            created = automation_plans.import_steps(task, data.get("items"), data.get("append", True))
             db.session.commit()
-            return jsonify({
-                "code": 0,
-                "message": f"导入成功，共 {len(created)} 条",
-                "data": [_enrich_task_case(tc) for tc in created],
-            })
-
-        except Exception as e:
+            return jsonify({"code": 0, "data": [_enrich_task_case(row) for row in created]})
+        except Exception:
             db.session.rollback()
-            return jsonify({
-                "code": 1,
-                "message": f"导入失败: {str(e)}",
-            }), 500
+            raise
 
 
 @automation_blp.route("/<int:task_id>/cases/order")
@@ -686,38 +593,35 @@ class AutomationCasesOrderView(MethodView):
         """
         task = AutomationTask.query.filter_by(
             id=task_id, project_id=project_id, is_deleted=0
-        ).first()
+        ).with_for_update().first()
         if not task:
             return jsonify({"code": 1, "message": "自动化任务不存在"}), 404
 
-        data = request.get_json() or {}
-        order = data.get("order") or []
-        if not isinstance(order, list):
-            return jsonify({"code": 1, "message": "order 必须为列表"}), 400
-
+        data = _body()
         try:
-            for item in order:
-                tc_id = item.get("id")
-                so = item.get("sort_order")
-                if not tc_id or so is None:
-                    continue
-                tc = AutomationTaskCase.query.filter_by(
-                    id=tc_id, task_id=task.id
-                ).first()
-                if tc:
-                    tc.sort_order = int(so)
+            automation_plans.reorder_steps(task, data.get("order"))
             db.session.commit()
             return jsonify({"code": 0, "message": "排序已更新"})
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            return jsonify({
-                "code": 1, "message": f"更新失败: {str(e)}",
-            }), 500
+            raise
 
 
 @automation_blp.route("/<int:task_id>/cases/<int:case_row_id>")
 class AutomationCaseDetailView(MethodView):
     """删除单条任务关联用例"""
+
+    @require_permission("automation:update")
+    @check_project_permission('update')
+    def patch(self, project_id, task_id, case_row_id):
+        task = AutomationTask.query.filter_by(id=task_id, project_id=project_id, is_deleted=0).with_for_update().first_or_404()
+        row = AutomationTaskCase.query.filter_by(task_id=task.id, id=case_row_id).first_or_404()
+        data = _body()
+        if type(data.get('enabled')) is not bool:
+            raise automation_plans.invalid('enabled 必须为布尔值')
+        row.enabled = data['enabled']
+        db.session.commit()
+        return jsonify(code=0, data=_enrich_task_case(row))
 
     @automation_blp.response(200, MessageResponseSchema)
     @require_permission("automation:update")
@@ -726,7 +630,7 @@ class AutomationCaseDetailView(MethodView):
         """删除一条任务关联记录。"""
         task = AutomationTask.query.filter_by(
             id=task_id, project_id=project_id, is_deleted=0
-        ).first()
+        ).with_for_update().first()
         if not task:
             return jsonify({"code": 1, "message": "自动化任务不存在"}), 404
 
@@ -770,7 +674,7 @@ class AutomationExecuteView(MethodView):
             }), 404
 
         actor = api_engine_host.require_project_access(task.project_id, execute=True)
-        data = request.get_json(silent=True) or {}
+        data = _body()
         environment_id = data.get("environment_id")
 
         try:
@@ -805,7 +709,7 @@ class AutomationCancelView(MethodView):
     def post(self, task_id):
         """取消正在执行的自动化任务。"""
         task = AutomationTask.query.filter_by(
-            id=task_id, is_deleted=0
+            id=task_id
         ).first()
         if not task:
             return jsonify({
@@ -814,7 +718,7 @@ class AutomationCancelView(MethodView):
             }), 404
 
         api_engine_host.require_project_access(task.project_id, execute=True)
-        data = request.get_json(silent=True) or {}
+        data = _body()
         run_id = data.get("run_id")
         if not run_id:
             raise api_engine_host.HostError("run_id_required", "取消必须指定 run_id；先查询运行记录")
@@ -824,3 +728,7 @@ class AutomationCancelView(MethodView):
         record = api_engine_host.cancel(run_id)
         return jsonify({"code": 0, "message": "取消请求已接受" if record.state == "cancelling" else "运行已停止",
                         "data": record.to_dict()})
+
+
+from app.routes.automation_workspace import register_workspace_routes
+register_workspace_routes(automation_blp)

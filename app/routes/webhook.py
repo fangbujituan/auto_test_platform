@@ -38,7 +38,7 @@ class WebhookTriggerView(MethodView):
     def post(self, token):
         """通过 Webhook Token 触发自动化任务执行。"""
         task = AutomationTask.query.filter_by(
-            webhook_token=token, is_deleted=0, status=1
+            webhook_token=token, is_deleted=0, status=1, trigger_type="webhook"
         ).first()
         if not task:
             return jsonify({
