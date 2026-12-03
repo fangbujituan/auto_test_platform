@@ -4,7 +4,6 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
-import json
 import math
 from urllib.parse import quote, urlsplit
 
@@ -12,52 +11,8 @@ from app.config.api_scripts import script_limits
 from ..results import StepResult, AssertionOutcome, ExtractOutcome, step_instance_id
 from ..runtime import RunCancelled, RunDeadlineExceeded, OwnershipLost
 from ..scripts import run_script, script_outputs
-from ..workflow import condition, validate_sql
-
-
-def _database_call(connection_config, sql, params, max_bytes):
-    """A spawned, killable transaction; no live engine or connection crosses IPC."""
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.engine import make_url
-    engine = None
-    try:
-        operation = validate_sql(sql)
-        read_only = connection_config.get('read_only', True)
-        if read_only and operation != 'SELECT': raise ValueError('Database connection is read-only')
-        url = make_url(connection_config['url'])
-        backend = url.get_backend_name()
-        if backend not in {'sqlite', 'mysql', 'postgresql'}:
-            raise ValueError('Database dialect must be sqlite, mysql or postgresql')
-        connect_args = {'timeout': 5} if backend == 'sqlite' else {'connect_timeout': 5}
-        if backend == 'mysql': connect_args.update(read_timeout=10, write_timeout=10)
-        engine = create_engine(url, connect_args=connect_args, pool_pre_ping=False)
-        with engine.connect() as connection:
-            if backend == 'sqlite' and read_only:
-                connection.exec_driver_sql('PRAGMA query_only = ON')
-                connection.commit()
-            if backend == 'mysql' and read_only:
-                connection.exec_driver_sql('SET TRANSACTION READ ONLY')
-                connection.commit()
-            with connection.begin():
-                if backend == 'postgresql':
-                    connection.exec_driver_sql("SET LOCAL statement_timeout = '10000ms'")
-                    if read_only: connection.exec_driver_sql('SET TRANSACTION READ ONLY')
-                result = connection.execute(text(sql), params)
-                output = {'rows': [], 'row_count': 0, 'affected_rows': result.rowcount if not result.returns_rows else 0}
-                if result.returns_rows:
-                    values = result.mappings().fetchmany(501)
-                    if len(values) > 500: raise ValueError('Database result exceeds 500 rows; add a SQL LIMIT')
-                    output['rows'] = [dict(value) for value in values]
-                    output['row_count'] = len(values)
-                encoded = json.dumps(output, ensure_ascii=False, default=str, allow_nan=False)
-                if len(encoded.encode()) > max_bytes: raise ValueError('Database result exceeds evidence size limit')
-                return json.loads(encoded)
-    except Exception as exc:
-        # Driver errors can include connection strings, SQL parameters and credentials.
-        # Return the error category only; secrets stay in the execution policy.
-        raise RuntimeError('Database operation failed (' + type(exc).__name__ + '); check SQL, connection and result limits') from None
-    finally:
-        if engine is not None: engine.dispose()
+from ..workflow import condition
+from ..database import execute_database as _database_call
 
 
 class WorkflowRunner:
@@ -271,7 +226,8 @@ class WorkflowRunner:
         limits = self.ctx.policy.get('script_limits') or script_limits()
         produced = script_outputs(script, limits)
         try:
-            output = self.ctx.control.call(run_script, script, {}, None, self.ctx.variables, limits, timeout=limits['timeout'])
+            output = self.ctx.control.call(run_script, script, {}, None, self.ctx.variables, limits,
+                self.ctx.policy.get('database_connections'), timeout=limits['timeout'])
         except (RunCancelled, OwnershipLost):
             self.ctx.invalid_variables.update(produced)
             raise

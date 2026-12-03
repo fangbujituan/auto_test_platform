@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
     'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase', 'testApiDraft'].map(key => [key, vi.fn()])),
   folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'reorderFolders', 'moveTreeNode', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
   message: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
-  confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(),
+  confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(), flushEditors: vi.fn(),
 }))
 vi.mock('../api/api', () => mocks.api)
 vi.mock('../api/folder', () => mocks.folders)
@@ -26,14 +26,15 @@ vi.mock('../components/EnvironmentManager.vue', () => ({ default: { render: () =
 vi.mock('../components/ApiTabs.vue', async () => {
   const { h } = await import('vue')
   return { default: { props: ['tabs'], emits: ['select'], setup: (props, { emit }) => () => h('nav',
-    props.tabs.map(tab => h('button', { 'data-tab': `${tab.type}_${tab.rawId}`, onClick: () => emit('select', tab.id) }, tab.name))) } }
+    props.tabs.map(tab => h('button', { 'data-tab': `${tab.type}_${tab.rawId}`, 'data-saving': String(tab.saving === true),
+      'data-modified': String(tab.modified), onClick: () => emit('select', tab.id) }, tab.name))) } }
 })
 vi.mock('../components/ApiDetailPanel.vue', async () => {
   const { h } = await import('vue')
   return { default: {
     props: ['editableApi', 'isCase', 'isNew', 'caseBreadcrumbs'], emits: ['save-as-case', 'send', 'save'],
     setup(props, { emit, expose }) {
-      expose({ resetEditors: mocks.resetEditors })
+      expose({ resetEditors: mocks.resetEditors, flushEditors: () => mocks.flushEditors(props.editableApi) })
       return () => h('section', { 'data-is-case': String(props.isCase) }, [
         props.isCase
           ? h('nav', { 'data-case-breadcrumb': '' }, [...(props.caseBreadcrumbs || []).map(crumb => crumb.name), props.editableApi.name].join(' > '))
@@ -110,7 +111,7 @@ beforeEach(() => {
   Object.values(mocks.folders).forEach(mock => mock.mockReset().mockResolvedValue({ data: [] }))
   Object.values(mocks.message).forEach(mock => mock.mockReset())
   mocks.confirm.mockReset().mockResolvedValue(true)
-  mocks.setCurrentKey.mockReset(); mocks.expand.mockReset(); mocks.resetEditors.mockReset()
+  mocks.setCurrentKey.mockReset(); mocks.expand.mockReset(); mocks.resetEditors.mockReset(); mocks.flushEditors.mockReset()
   resetTree()
   mocks.folders.getFolderTree.mockImplementation(async () => ({ data: structuredClone(tree) }))
   mocks.api.getApiCase.mockImplementation(async (_project, _api, id) => ({ data: { ...savedCase(id), id } }))
@@ -125,6 +126,93 @@ beforeEach(() => {
   mocks.api.testApiCase.mockResolvedValue({ data: { response: { status_code: 200, body: null, headers: {}, size: 0 } } })
 })
 afterEach(() => { apps.splice(0).forEach(({ app, container }) => { app.unmount(); container.remove() }); vi.unstubAllGlobals() })
+
+describe('request Body validation and variable placeholders', () => {
+  it.each(['api', 'api_case', 'draft'])('blocks old Body sends and saves for invalid %s drafts, including shortcuts', async kind => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage()
+    if (kind === 'draft') {
+      page.state().openNewTab(1, { name: '新接口', base_url: 'https://example.test', path: '/users', body: { old: true } })
+      await settle()
+    } else await page.click(`[data-node="${kind}_1"]`)
+    const originalBody = JSON.parse(JSON.stringify(page.state().activeTab.editableApi.body))
+    mocks.flushEditors.mockImplementation(editable => {
+      editable._bodyDraftState = { text: '{"id":{{user_id}},}', mode: 'json', baseline: structuredClone(originalBody) }
+      editable._requestBodyValid = false
+      return false
+    })
+    await page.click('[data-send]')
+    await page.state().saveApiChanges()
+    for (const key of ['s', 'Enter']) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: true, cancelable: true }))
+      await settle()
+    }
+    expect(mocks.api.testApi).not.toHaveBeenCalled()
+    expect(mocks.api.testApiCase).not.toHaveBeenCalled()
+    expect(mocks.api.testApiDraft).not.toHaveBeenCalled()
+    expect(mocks.api.createApi).not.toHaveBeenCalled()
+    expect(mocks.api.updateApi).not.toHaveBeenCalled()
+    expect(mocks.api.updateApiCase).not.toHaveBeenCalled()
+    expect(page.state().saveFolderDialogVisible).toBe(false)
+    expect(page.state().activeTab.editableApi.body).toEqual(originalBody)
+    expect(page.state().activeTab.modified).toBe(true)
+    expect(mocks.message.warning).toHaveBeenCalledWith(expect.stringContaining('请求体的 JSON 格式'))
+  })
+
+  it.each([
+    ['"{{payload}}"', '{{payload}}'],
+    ['{{payload}}', '{{payload}}'],
+    ['{"id":{{user_id}},"data":[{{payload}},true]}', { id: '{{user_id}}', data: ['{{payload}}', true] }],
+  ])('flushes current template JSON %s before a click send without resolving references or submitting UI state', async (text, body) => {
+    const page = await mountPage('/projects/1?api_id=1')
+    const editable = page.state().activeTab.editableApi
+    editable.path = '{{base_url}}/users/{{ user_id }}'
+    editable.headers = { Authorization: 'Bearer {{token}}' }
+    editable.pre_script = { language: 'python', code: 'ctx.variables.set("payload", {"id": 7})' }
+    mocks.flushEditors.mockImplementation(draft => {
+      draft._bodyDraftState = { text, mode: 'json', baseline: JSON.parse(JSON.stringify(draft.body)) }
+      draft._requestBodyValid = false
+      return true
+    })
+    await page.click('[data-send]')
+    const payload = mocks.api.testApi.mock.calls[0][2]
+    expect(payload).toMatchObject({ path: '{{base_url}}/users/{{ user_id }}', headers: { Authorization: 'Bearer {{token}}' }, body })
+    expect(Object.keys(payload).some(key => key.startsWith('_'))).toBe(false)
+    expect(editable._bodyDraftState).toBeUndefined()
+    expect(editable._requestBodyValid).toBeUndefined()
+  })
+
+  it.each(['api_case', 'draft'])('sends bare JSON value references from a %s editor through the shared gate', async kind => {
+    tree[0].children[0].children.push(savedCase(1))
+    const page = await mountPage()
+    if (kind === 'draft') {
+      page.state().openNewTab(1, { name: '新接口', base_url: 'https://example.test', path: '/users', body: {} })
+      await settle()
+    } else await page.click('[data-node="api_case_1"]')
+    mocks.flushEditors.mockImplementation(editable => {
+      editable._bodyDraftState = { text: '{"id":{{user_id}}}', mode: 'json', baseline: JSON.parse(JSON.stringify(editable.body)) }
+      return true
+    })
+    await page.click('[data-send]')
+    const call = (kind === 'draft' ? mocks.api.testApiDraft : mocks.api.testApiCase).mock.calls[0]
+    expect(kind === 'draft' ? call[1].body : call[3].request.body).toEqual({ id: '{{user_id}}' })
+    expect(mocks.message.warning).not.toHaveBeenCalled()
+  })
+
+  it('validates and commits a source tab draft when saving it as a case from another tab', async () => {
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3, name: '另一个接口' })
+    const page = await mountPage('/projects/1?api_id=1')
+    const source = page.state().activeTab
+    await page.click('[data-save-as-case]')
+    source.editableApi._bodyDraftState = { text: '{"id":{{user_id}}}', mode: 'json', baseline: JSON.parse(JSON.stringify(source.editableApi.body)) }
+    await page.click('[data-node="api_3"]')
+    await page.state().confirmSaveAsCase()
+    const payload = mocks.api.createApiCase.mock.calls[0][2]
+    expect(payload.request.body).toEqual({ id: '{{user_id}}' })
+    expect(Object.keys(payload.request).some(key => key.startsWith('_'))).toBe(false)
+    expect(source.editableApi._bodyDraftState).toBeUndefined()
+  })
+})
 
 describe('imported cURL draft actions', () => {
   const imported = (body = { version: 'imported' }) => ({ name: '导入的请求', method: 'POST',
@@ -467,6 +555,126 @@ describe('saving the latest response with the page save shortcut', () => {
     expect(method.save.mock.calls[1][method.payload]).toMatchObject(type === 'api'
       ? { response_example: second.body } : { save_response: true, response: second })
     expect(resource.modified).toBe(false)
+  })
+})
+
+describe('field descriptions and saving state on resource tabs', () => {
+  function installNoteStorage() {
+    const descriptions = { params: { page: '页码' }, headers: { Accept: '响应格式' }, body: { name: '姓名' } }
+    const api = tree[0].children[0]
+    Object.assign(api, { description: '原说明', field_descriptions: structuredClone(descriptions) })
+    const apiCase = { ...savedCase(1), description: '原说明', field_descriptions: structuredClone(descriptions) }
+    api.children.push(apiCase)
+    mocks.api.getApiCase.mockImplementation(async () => ({ data: structuredClone(apiCase) }))
+    mocks.api.updateApi.mockImplementation(async (_project, _id, payload) => {
+      Object.assign(api, structuredClone(payload)); return { data: structuredClone(api) }
+    })
+    mocks.api.updateApiCase.mockImplementation(async (_project, _apiId, _id, payload) => {
+      Object.assign(apiCase, { name: payload.name, description: payload.description,
+        field_descriptions: structuredClone(payload.field_descriptions), request: { ...apiCase.request, ...payload.request } })
+      return { data: structuredClone(apiCase) }
+    })
+    return { api, apiCase }
+  }
+
+  it.each(['api', 'api_case'])('marks all %s notes dirty, restores on revert and persists on save', async type => {
+    installNoteStorage()
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab
+    for (const [group, key] of [['params', 'page'], ['headers', 'Accept'], ['body', 'name'], ['description', null]]) {
+      const value = key ? resource.editableApi.field_descriptions[group][key] : resource.editableApi.description
+      if (key) resource.editableApi.field_descriptions[group][key] = '新的说明'
+      else resource.editableApi.description = '新的说明'
+      await settle()
+      expect(resource.modified).toBe(true)
+      expect(page.container.querySelector(`[data-tab="${type}_1"]`).dataset.modified).toBe('true')
+      if (key) resource.editableApi.field_descriptions[group][key] = value
+      else resource.editableApi.description = value
+      await settle()
+      expect(resource.modified).toBe(false)
+    }
+    resource.editableApi.field_descriptions.headers.Accept = '保存后的说明'
+    await page.state().saveApiChanges(); await settle()
+    expect(resource.modified).toBe(false)
+    const save = type === 'api' ? mocks.api.updateApi : mocks.api.updateApiCase
+    const payload = save.mock.calls.at(-1)[type === 'api' ? 2 : 3]
+    expect(payload.field_descriptions.headers.Accept).toBe('保存后的说明')
+    expect(payload.request || payload.params).not.toHaveProperty('field_descriptions')
+    page.state().closeTab(resource.id); await settle()
+    await page.click(`[data-node="${type}_1"]`)
+    expect(page.state().activeTab.editableApi.field_descriptions.headers.Accept).toBe('保存后的说明')
+    expect(page.state().activeTab.modified).toBe(false)
+  })
+
+  it('copies field descriptions into an independent draft', async () => {
+    const { api } = installNoteStorage()
+    const page = await mountPage('/projects/1?api_id=1')
+    page.state().copyApi(api); await settle()
+    const draft = page.state().activeTab
+    expect(draft.isNew).toBe(true)
+    expect(draft.editableApi.field_descriptions).toEqual(api.field_descriptions)
+    draft.editableApi.field_descriptions.params.page = '副本的说明'
+    expect(api.field_descriptions.params.page).toBe('页码')
+  })
+
+  it('clears the modification marker when descriptions are restored in a different key order', async () => {
+    const { api } = installNoteStorage()
+    api.params = { first: 1, second: 2 }
+    api.field_descriptions.params = { second: '第二项', first: '第一项' }
+    const page = await mountPage('/projects/1?api_id=1')
+    const resource = page.state().activeTab
+    resource.editableApi.field_descriptions.params = { first: '更改', second: '第二项' }
+    await settle()
+    expect(resource.modified).toBe(true)
+    resource.editableApi.field_descriptions.params = { first: '第一项', second: '第二项' }
+    await settle()
+    expect(resource.modified).toBe(false)
+  })
+
+  it.each(['api', 'api_case'])('keeps Command+S loading on the saved %s tab and retains edits made during saving', async type => {
+    installNoteStorage()
+    tree[0].children.push({ ...sourceApi(), id: 'api_3', raw_id: 3, name: '另一接口' })
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab
+    const pending = deferred(), save = type === 'api' ? mocks.api.updateApi : mocks.api.updateApiCase
+    const persist = save.getMockImplementation()
+    save.mockImplementationOnce((...args) => pending.promise.then(() => persist(...args)))
+    resource.editableApi.field_descriptions.params.page = '提交的说明'
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true }))
+    await settle()
+    expect(resource.saving).toBe(true)
+    expect(page.container.querySelector(`[data-tab="${type}_1"]`).dataset.saving).toBe('true')
+    resource.editableApi.field_descriptions.params.page = '保存期间的新说明'
+    await page.click('[data-node="api_3"]')
+    expect(page.state().activeTab.saving).toBe(false)
+    expect(resource.saving).toBe(true)
+    pending.resolve()
+    await vi.waitFor(() => expect(resource.saving).toBe(false))
+    await settle()
+    expect(resource.modified).toBe(true)
+    expect(resource.editableApi.field_descriptions.params.page).toBe('保存期间的新说明')
+    expect(resource._snapshot.field_descriptions.params.page).toBe('提交的说明')
+  })
+
+  it.each(['api', 'api_case'])('clears %s loading but retains the modification marker after a failed save', async type => {
+    installNoteStorage()
+    const page = await mountPage()
+    await page.click(`[data-node="${type}_1"]`)
+    const resource = page.state().activeTab, pending = deferred()
+    const save = type === 'api' ? mocks.api.updateApi : mocks.api.updateApiCase
+    save.mockReturnValueOnce(pending.promise)
+    resource.editableApi.field_descriptions.body.name = '未保存的说明'
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const saving = page.state().saveApiChanges(); await settle()
+      expect(resource.saving).toBe(true)
+      pending.reject(new Error('save failed')); await saving; await settle()
+      expect(resource.saving).toBe(false)
+      expect(resource.modified).toBe(true)
+      expect(resource.editableApi.field_descriptions.body.name).toBe('未保存的说明')
+    } finally { log.mockRestore() }
   })
 })
 

@@ -19,6 +19,21 @@ describe('automation step form', () => {
     expect(() => parseStepJson('[]', '请求头', 'object')).toThrow('JSON 对象')
     expect(parseStepJson('false', '请求体')).toBe(false)
   })
+  it('accepts bare references as JSON values while preserving the existing transport shape', () => {
+    expect(parseStepJson('{"id":{{user_id}},"items":[{{payload}},false]}', '请求体')).toEqual({ id: '{{user_id}}', items: ['{{payload}}', false] })
+    expect(parseStepJson('{{payload}}', '请求体')).toBe('{{payload}}')
+    expect(parseStepJson('{"Authorization":"Bearer {{token}}"}', '请求头', 'object')).toEqual({ Authorization: 'Bearer {{token}}' })
+    expect(parseStepJson('{"order_id":{{order_id}}}', 'SQL 参数', 'object')).toEqual({ order_id: '{{order_id}}' })
+    expect(parseStepJson('[{"name":"selected","default":{{fallback}}}]', '变量提取', 'array')).toEqual([{ name: 'selected', default: '{{fallback}}' }])
+    expect(parseForeachItems('[{{first}}, {"id":{{order_id}}}]')).toEqual(['{{first}}', { id: '{{order_id}}' }])
+  })
+  it('still requires nonempty JSON and the requested outer object or array shape', () => {
+    for (const text of ['', '  \n ', '{"id":{{value}},}', '{{key}}:1']) {
+      expect(() => parseStepJson(text, '请求体')).toThrow('请求体必须是有效 JSON')
+    }
+    expect(() => parseStepJson('{{headers}}', '请求头', 'object')).toThrow('JSON 对象')
+    expect(() => parseStepJson('{{rules}}', '变量提取', 'array')).toThrow('JSON 数组')
+  })
   it('converts curl without duplicating URL parameters or inventing a GET body', () => {
     const request = parseAutomationCurl("curl 'https://example.test/api?tag=a&tag=b'")
     expect(request.url).toBe('https://example.test/api?tag=a&tag=b')
@@ -35,7 +50,9 @@ describe('automation step form', () => {
   it('accepts a typed array or variable for foreach and rejects ambiguous data', () => {
     expect(parseForeachItems('[1, false, {"id": 2}]')).toEqual([1, false, { id: 2 }])
     expect(parseForeachItems('{{ items }}')).toBe('{{items}}')
-    expect(() => parseForeachItems('{{items.name}}')).toThrow()
+    expect(parseForeachItems('{{items.name}}')).toBe('{{items.name}}')
+    expect(parseForeachItems('{{ item-list }}')).toBe('{{item-list}}')
+    expect(() => parseForeachItems('{{items[0]}}')).toThrow()
     expect(() => parseForeachItems('items')).toThrow()
     expect(() => parseForeachItems('{}')).toThrow('JSON 数组')
     const draft = createStepDraft('foreach'); draft.config.index_variable = 'item'
@@ -64,6 +81,7 @@ describe('automation step form', () => {
     expect(parseStepNumber('0', '次数')).toBe(0)
     expect(parseStepNumber('2.5', '时间')).toBe(2.5)
     expect(parseStepNumber('{{ count }}', '次数')).toBe('{{count}}')
+    expect(parseStepNumber('{{ wait.seconds }}', '时间')).toBe('{{wait.seconds}}')
     expect(() => parseStepNumber('', '次数')).toThrow('数字')
     expect(() => parseStepNumber('3x', '次数')).toThrow('数字')
     const loop = createStepDraft('for'); loop.config.count = '{{ count }}'

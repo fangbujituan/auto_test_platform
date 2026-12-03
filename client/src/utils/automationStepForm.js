@@ -1,4 +1,5 @@
 import { parseCurl } from './curlParser'
+import { normalizeVariableReference, parseVariableJson, stringifyVariableJson } from './apiVariables'
 
 export const AUTOMATION_STEP_GROUPS = [
   { label: '请求步骤', items: [
@@ -27,7 +28,7 @@ export const AUTOMATION_STEP_LABELS = Object.fromEntries(AUTOMATION_STEP_GROUPS.
 export const CONDITION_OPERATORS = { eq: '等于', ne: '不等于', gt: '大于', gte: '大于等于', lt: '小于', lte: '小于等于', contains: '包含', exists: '存在', truthy: '为真' }
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE', 'CONNECT']
 const copy = value => JSON.parse(JSON.stringify(value))
-export const formatStepJson = value => JSON.stringify(value, null, 2)
+export const formatStepJson = value => stringifyVariableJson(value)
 export const defaultScript = () => ({ language: 'python', enabled: true, code: '' })
 export const defaultStepRequest = () => ({ name: '', method: 'GET', url: '', headers: {}, params: {}, body: null, body_type: 'json', body_provided: false, timeout: 30, assertions: [], extracts: [], pre_script: {}, post_script: {} })
 
@@ -53,7 +54,10 @@ export function createStepDraft(kind, step) {
 
 export function parseStepJson(text, label, type) {
   let value
-  try { value = JSON.parse(text) } catch { throw new Error(`${label}必须是有效 JSON`) }
+  try {
+    if (typeof text === 'string' && !text.trim()) throw new SyntaxError('Empty JSON')
+    value = parseVariableJson(text)
+  } catch { throw new Error(`${label}必须是有效 JSON`) }
   if (type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error(`${label}必须是 JSON 对象`)
   if (type === 'array' && !Array.isArray(value)) throw new Error(`${label}必须是 JSON 数组`)
   return value
@@ -69,8 +73,7 @@ export function parseForeachItems(text) {
 // The engine resolves complete {{name}} references; canonicalize surrounding
 // whitespace in typed controls before submitting their configuration.
 function normalizeVariable(value) {
-  const name = typeof value === 'string' ? value.trim().match(/^\{\{\s*([\p{L}\p{N}_]+)\s*\}\}$/u)?.[1] : undefined
-  return name ? `{{${name}}}` : undefined
+  return normalizeVariableReference(value)
 }
 
 export function parseStepNumber(text, label) {

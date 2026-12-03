@@ -111,7 +111,11 @@ def test_deferred_value_still_requires_structure_and_runtime_validation():
     with pytest.raises(ValueError):
         validate_extractor(ExtractRule("v", "regex", "["))
     with pytest.raises(ValueError):
-        validate_assertion(AssertionRule("status_code", {"expected": "{{unsupported.path}}"}))
+        validate_assertion(AssertionRule("status_code", {"expected": "{{unsupported[0]}}"}))
+    # Dot/hyphen names are exact variable keys, still checked after resolution.
+    validate_assertion(AssertionRule("status_code", {"expected": "{{ expected.status-code }}"}))
+    with pytest.raises(ValueError):
+        validate_assertion(AssertionRule("status_code", {"expected": "{{ expected.status-code }}"}), runtime=True)
 
 
 def test_unknown_plugins_and_duplicate_registration_fail_without_losing_builtins():

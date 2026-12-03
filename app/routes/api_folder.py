@@ -480,6 +480,7 @@ class FolderTreeView(MethodView):
             'params': api.params or {},
             'body': api.body,
             'body_type': api.body_type or 'json',
+            'field_descriptions': api.field_descriptions or {},
             'response_example': api.response_example,
             'pre_script': api.pre_script or {},
             'post_script': api.post_script or {},

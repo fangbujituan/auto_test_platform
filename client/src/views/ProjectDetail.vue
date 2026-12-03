@@ -251,6 +251,7 @@
           v-else-if="activeTab"
           :key="activeTabId"
           ref="detailPanelRef"
+          :project-id="projectId"
           :editable-api="activeTab.editableApi"
           :response-data="activeTab.responseData"
           :testing="testingApi"
@@ -545,7 +546,8 @@ import { getFolderTree, createFolder, updateFolder, moveTreeNode, deleteFolder, 
 import { getApis, createApi, updateApi, deleteApi as deleteApiRequest, getApiCategories, testApi as testApiRequest,
   getApiCase, createApiCase, updateApiCase, deleteApiCase, testApiCase, testApiDraft } from '../api/api'
 import { getApiRequestTargetNotice } from '../utils/apiRequestTarget'
-import { apiCaseRequest, apiCasePayload, apiCaseRequestChanges, rebaseApiCaseAfterSave,
+import { parseVariableJson } from '../utils/apiVariables'
+import { apiCaseRequest, apiCasePayload, apiCaseRequestChanges, rebaseApiCaseAfterSave, apiFieldDescriptions, apiCaseValueEqual,
   apiResourceKey, findApiResource, cloneApiValue } from '../utils/apiCase'
 import { useApiDirectoryResize } from '../composables/useApiDirectoryResize'
 import MainLayout from '../components/MainLayout.vue'
@@ -697,6 +699,7 @@ const createEmptyApi = () => ({
   base_url: '',
   path: '',
   description: '',
+  field_descriptions: apiFieldDescriptions(),
   headers: {},
   params: {},
   body: {},
@@ -740,16 +743,14 @@ const buildResponseFromSnapshot = (snapshot) => snapshot == null ? createEmptyRe
   responseSnapshot: cloneApiValue(snapshot),
 })
 
-// 深比较两个对象是否相等（用于判断接口是否被修改）
-const isDeepEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-
 // 检查 tab 是否被修改
 const checkTabModified = (tab) => {
   if (tab.isNew) return true
   if (tab.unsavedResponse != null) return true
   if (!tab._snapshot) return false
   if (tab.folderId !== tab._snapshotFolderId) return true
-  return !isDeepEqual(tab.editableApi, tab._snapshot)
+  if (tab.editableApi._bodyDraftState || tab.editableApi._requestBodyValid === false) return true
+  return !apiCaseValueEqual(tab.editableApi, tab._snapshot)
 }
 
 // 打开一个已有接口的 tab
@@ -767,6 +768,7 @@ const openApiTab = (apiData, syncRoute = true) => {
     ...apiCaseRequest(type === 'api_case' ? apiData.request : apiData),
     name: apiData.name || '',
     description: apiData.description || '',
+    field_descriptions: apiFieldDescriptions(apiData.field_descriptions),
     status: apiData.status !== undefined ? apiData.status : 1
   }
   openTabs.value.push({
@@ -779,6 +781,7 @@ const openApiTab = (apiData, syncRoute = true) => {
     method: snapshot.method,
     isNew: false,
     modified: false,
+    saving: false,
     editableApi: JSON.parse(JSON.stringify(snapshot)),
     _snapshot: snapshot,
     _snapshotFolderId: apiData.folder_id,
@@ -802,6 +805,7 @@ const openNewTab = (folderId = null, editableOverride = null) => {
     method: editableOverride?.method || 'GET',
     isNew: true,
     modified: true,
+    saving: false,
     editableApi: { ...createEmptyApi(), ...editableOverride },
     _snapshot: null,
     _snapshotFolderId: null,
@@ -1340,6 +1344,7 @@ const copyApi = (api) => {
     base_url: api.base_url || '',
     path: api.path || '',
     description: api.description || '',
+    field_descriptions: apiFieldDescriptions(api.field_descriptions),
     headers: JSON.parse(JSON.stringify(api.headers || {})),
     params: JSON.parse(JSON.stringify(api.params || {})),
     body: JSON.parse(JSON.stringify(api.body || {})),
@@ -1610,6 +1615,21 @@ const deleteCurrentApi = () => {
 }
 
 const validateExecutionEditor = tab => {
+  // Clicks and shortcuts share this gate; never submit a stale valid Body while
+  // the editor contains a pending or invalid draft.
+  if (tab?.id === activeTabId.value) detailPanelRef.value?.flushEditors?.()
+  const draft = tab?.editableApi?._bodyDraftState
+  if (draft && draft.mode === tab.editableApi.body_type && apiCaseValueEqual(draft.baseline, tab.editableApi.body)) {
+    try {
+      tab.editableApi.body = draft.mode === 'raw' ? draft.text : parseVariableJson(draft.text)
+      delete tab.editableApi._bodyDraftState
+      delete tab.editableApi._requestBodyValid
+    } catch { tab.editableApi._requestBodyValid = false }
+  }
+  if (tab?.editableApi?._requestBodyValid === false) {
+    ElMessage.warning('请先修正请求体的 JSON 格式；值中可直接使用 {{user_id}} 变量引用')
+    return false
+  }
   if (tab?.editableApi?._executionConfigValid === false) {
     ElMessage.warning('请先修正断言配置中的 JSON 格式错误')
     return false
@@ -1634,6 +1654,7 @@ const sendTabRequest = (tab, editableApi = tab.editableApi, environmentId = curr
 // 测试接口
 const testApi = async () => {
   if (testingApi.value) return
+  if (!validateExecutionEditor(activeTab.value)) return
   if (!activeTab.value || activeTab.value.isNew) {
     ElMessage.warning('请先保存接口')
     return
@@ -1786,6 +1807,7 @@ const folderTreeOptions = computed(() => {
 // 新增：保存接口修改
 const saveApiChanges = async () => {
   if (savingApi.value || savingCase.value || savingFolderOrder.value) return
+  if (!validateExecutionEditor(activeTab.value)) return
   if (!activeTab.value) {
     ElMessage.warning('请先选择一个接口')
     return
@@ -1832,11 +1854,13 @@ const doCreateApi = async (tab, folderId = tab?.folderId) => {
   const savedFolderId = folderId ?? null
   const savedResponse = tab.unsavedResponse
   savingApi.value = true
+  tab.saving = true
   try {
     const newApiData = {
       ...apiCaseRequest(savedEditable),
       name: savedEditable.name,
       description: savedEditable.description,
+      field_descriptions: apiFieldDescriptions(savedEditable.field_descriptions),
       status: savedEditable.status,
       ...(savedResponse != null ? { response_example: cloneApiValue(savedResponse.body) } : {}),
       category: '',
@@ -1880,6 +1904,7 @@ const doCreateApi = async (tab, folderId = tab?.folderId) => {
     ElMessage.error('保存接口失败，请重试')
     return false
   } finally {
+    tab.saving = false
     savingApi.value = false
   }
 }
@@ -1889,6 +1914,7 @@ const doUpdateApi = async () => {
   if (!validateExecutionEditor(activeTab.value)) return
   savingApi.value = true
   const tab = activeTab.value
+  tab.saving = true
   const savedEditable = cloneApiValue(tab.editableApi)
   const savedFolderId = tab.folderId
   const savedResponse = tab.unsavedResponse
@@ -1897,6 +1923,7 @@ const doUpdateApi = async () => {
       ...apiCaseRequest(savedEditable),
       name: savedEditable.name,
       description: savedEditable.description,
+      field_descriptions: apiFieldDescriptions(savedEditable.field_descriptions),
       method: savedEditable.method,
       path: savedEditable.path || '',
       base_url: savedEditable.base_url || '',
@@ -1946,6 +1973,7 @@ const doUpdateApi = async () => {
   } catch (error) {
     console.error('保存失败:', error)
   } finally {
+    tab.saving = false
     savingApi.value = false
   }
 }
@@ -2035,6 +2063,7 @@ const showSaveAsCase = () => {
   if (savingApi.value || savingCase.value) return
   const tab = activeTab.value
   if (!tab || tab.type === 'api_case' || tab.isNew || !tab.rawId) return
+  if (!validateExecutionEditor(tab)) return
   saveCaseSourceTabId.value = tab.id
   saveCaseName.value = `${tab.editableApi.name || '接口'}用例`.slice(0, 200)
   saveCaseNameError.value = ''
@@ -2084,10 +2113,12 @@ const doUpdateApiCase = async (tab) => {
   const savedResponse = tab.unsavedResponse
   const payload = {
     name: savedEditable.name.trim(), description: savedEditable.description || '',
+    field_descriptions: apiFieldDescriptions(savedEditable.field_descriptions),
     status: savedEditable.status ?? 1, request: apiCaseRequestChanges(savedEditable, tab._snapshot),
     ...(savedResponse != null ? { save_response: true, response: cloneApiValue(savedResponse) } : {}),
   }
   savingApi.value = true
+  tab.saving = true
   try {
     const response = await updateApiCase(projectId.value, tab.apiId, tab.rawId, payload)
     if (tab.unsavedResponse === savedResponse) tab.unsavedResponse = null
@@ -2106,6 +2137,7 @@ const doUpdateApiCase = async (tab) => {
   } catch (error) {
     console.error('更新接口用例失败:', error)
   } finally {
+    tab.saving = false
     savingApi.value = false
   }
 }

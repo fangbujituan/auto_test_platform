@@ -24,6 +24,27 @@ it('does not save invalid JSON and preserves the edited source until corrected',
   input('查询参数 JSON', '{"id": 123}'); await flush(); button('添加步骤').click(); await flush()
   expect(save.mock.calls[0][0].config.request.params).toEqual({ id: 123 })
 })
+it('accepts bare JSON variable values and never saves an invalid Body draft', async () => {
+  const save = vi.fn()
+  const step = { step_type: 'http', name: '变量请求', config: { request: {
+    method: 'POST', url: 'https://example.test/api', body: { old: true }, body_provided: true,
+  } } }
+  await mount({ visible: true, kind: 'http', step, onSave: save })
+  input('请求体', '{"id":{{user_id}},}'); await flush(); button('保存步骤').click(); await flush()
+  expect(save).not.toHaveBeenCalled()
+  expect(document.body.textContent).toContain('请求体必须是有效 JSON')
+  input('请求体', '{"id":{{user_id}},"items":[{{payload}},false]}')
+  input('查询参数 JSON', '{"page":{{page}}}')
+  input('请求头 JSON', '{"X-Request":{{request_id}}}')
+  input('变量提取 JSON', '[{"name":"selected","type":"json_path","expression":"$.missing","required":false,"default":{{fallback}}}]')
+  await flush(); button('保存步骤').click(); await flush()
+  expect(save.mock.calls[0][0].config.request).toMatchObject({
+    params: { page: '{{page}}' }, headers: { 'X-Request': '{{request_id}}' },
+    body: { id: '{{user_id}}', items: ['{{payload}}', false] },
+    extracts: [{ name: 'selected', type: 'json_path', expression: '$.missing', required: false, default: '{{fallback}}' }],
+  })
+  expect(step.config.request.body).toEqual({ old: true })
+})
 it('parses curl into an editable HTTP preview and never saves the command as a shell step', async () => {
   const save = vi.fn(); await mount({ visible: true, kind: 'curl', onSave: save })
   expect(button('添加步骤').disabled).toBe(true)

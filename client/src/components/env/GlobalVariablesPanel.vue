@@ -7,6 +7,7 @@
       </el-button>
     </div>
 
+    <p class="variable-help" v-pre>在请求 URL、Params、Headers 和 Body 中使用 {{变量名}} 引用；选择的环境中存在同名变量时，以环境变量为准。</p>
     <el-table :data="variables" border style="width: 100%" v-loading="loading" size="small">
       <el-table-column label="变量名" min-width="180">
         <template #default="{ row }">
@@ -133,6 +134,7 @@ const deleteRow = async (row, index) => {
 .global-variables-panel {
   height: 100%;
 }
+.variable-help { margin: 0 0 12px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 
 .panel-header {
   display: flex;

@@ -20,6 +20,10 @@ export function getApi(projectId, apiId) {
   })
 }
 
+export const getScriptDatabaseConnections = projectId => request({
+  url: `/projects/${projectId}/apis/script-database-connections`, method: 'get', silentError: true,
+})
+
 // 创建API接口
 export function createApi(projectId, data) {
   return request({

@@ -6,6 +6,7 @@ class ApiCreateSchema(Schema):
     """创建 API 接口请求"""
     name = fields.String(required=True, metadata={"description": "接口名称"})
     description = fields.String(metadata={"description": "接口描述"})
+    field_descriptions = fields.Dict(metadata={"description": "字段说明元数据：params / headers / body，各组为字段名到字符串说明的映射"})
     folder_id = fields.Integer(metadata={"description": "所属目录ID"})
     method = fields.String(load_default="GET", metadata={"description": "HTTP方法"})
     path = fields.String(required=True, metadata={"description": "接口路径"})
@@ -27,6 +28,7 @@ class ApiUpdateSchema(Schema):
     """更新 API 接口请求"""
     name = fields.String(metadata={"description": "接口名称"})
     description = fields.String(metadata={"description": "接口描述"})
+    field_descriptions = fields.Dict(metadata={"description": "字段说明元数据，传空对象清空"})
     folder_id = fields.Integer(metadata={"description": "所属目录ID"})
     method = fields.String(metadata={"description": "HTTP方法"})
     path = fields.String(metadata={"description": "接口路径"})

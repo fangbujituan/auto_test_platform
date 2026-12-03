@@ -20,6 +20,28 @@
 
 ## 已有数据库升级
 
+### 字段说明
+
+Params、Headers 和 Body 表单中的“说明”独立保存在接口与用例的 `field_descriptions` JSON 列中，与真实请求值分离。接口及用例的创建、更新、详情和目录树都使用顶层字段，例如：
+
+```json
+{"field_descriptions":{"params":{"page":"页码"},"headers":{"X-Version":"客户端版本"},"body":{"quantity":"购买数量"}}}
+```
+
+只允许 `params`、`headers`、`body` 三个组，各组必须是字段名到字符串说明的映射。更新时省略该字段保持现有说明，传 `{}` 清空全部说明；空组与空字符串同样可保存。该字段不属于 `request` 或 `request_overrides`，不会发送为 HTTP 参数、请求头或请求体，也不参与脚本变量替换。
+
+新建接口用例时，省略 `field_descriptions` 会快照源接口当前的说明；显式提供时保存提供的说明。之后接口与用例各自编辑、清空，互不影响。旧记录的空列读取为 `{}`，不会把后来新增的接口说明补入旧用例。
+
+已有数据库在部署本次代码前，需要显式设置 `API_FIELD_DESCRIPTIONS_DATABASE_URI` 为目标数据库地址并执行：
+
+```bash
+venv/bin/python -m app.migrations.api_field_descriptions_migration
+```
+
+迁移只向 `apis` 和 `test_cases` 各增加一个可空的 `field_descriptions` JSON 列，可重复执行，不回填或重写请求、说明、时间和执行历史。支持 MySQL、MariaDB 和 SQLite；不读取 `.env`，不选择默认数据库。新数据库按当前 ORM 初始化即可。
+
+### 接口用例关联
+
 先备份目标数据库，并在应用升级前执行显式迁移。将 `API_CASE_DATABASE_URI` 设置为经确认的目标数据库连接地址后运行：
 
 ```bash
@@ -38,6 +60,7 @@ python -m app.migrations.api_case_migration
 
 ```bash
 venv/bin/python -m pytest app/tests/test_api_case_migration.py -q
+venv/bin/python -m pytest app/tests/test_api_field_descriptions.py app/tests/test_api_field_descriptions_migration.py -q
 ```
 
 测试使用临时 SQLite 文件，覆盖重复迁移、旧数据保留、外键限制和必须显式指定数据库；不会访问运行中的平台数据库。

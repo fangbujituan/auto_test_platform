@@ -1,7 +1,6 @@
 """Preflight rules without executing a transport, extractor or assertion."""
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -11,11 +10,12 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 from app.engine.api_engine.exceptions import AssertionTypeNotFoundError, ExtractorTypeNotFoundError
+from app.engine.api_engine.variables.resolver import VARIABLE_PATTERN
 
 
 # Match the core resolver grammar exactly; unsupported expressions must not
 # bypass static value checks on the assumption that they will be rendered.
-_VARIABLE = re.compile(r"\{\{\w+\}\}")
+_VARIABLE = VARIABLE_PATTERN
 
 
 def has_template(value: Any) -> bool:

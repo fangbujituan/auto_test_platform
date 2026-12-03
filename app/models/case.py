@@ -21,6 +21,7 @@ class TestCase(BaseModel):
     sort_order = db.Column(db.Integer, default=0, server_default="0", nullable=False, comment="接口内排序")
     request_overrides = db.Column(db.JSON, nullable=True)
     response_snapshot = db.Column(db.JSON, nullable=True)
+    field_descriptions = db.Column(db.JSON, nullable=True, comment="用例字段说明独立快照")
     
     # API测试字段
     method = db.Column(db.String(10), default="GET", comment="HTTP method")
@@ -53,6 +54,7 @@ class TestCase(BaseModel):
             "headers": self.headers,
             "params": self.params,
             "body": self.body,
+            "field_descriptions": self.field_descriptions or {},
             "expected_status": self.expected_status,
             "expected_response": self.expected_response,
             "status": self.status,

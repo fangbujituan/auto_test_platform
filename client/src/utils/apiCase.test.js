@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apiCasePayload, apiCaseRequest, apiCaseRequestChanges, rebaseApiCaseAfterSave, findApiResource } from './apiCase'
+import { apiCasePayload, apiCaseRequest, apiCaseRequestChanges, rebaseApiCaseAfterSave, findApiResource, apiFieldDescriptions } from './apiCase'
 
 describe('API case request and response snapshots', () => {
   it.each([false, 0, '', null])('preserves a %s request/response body and copies independent assertions', body => {
@@ -21,6 +21,26 @@ describe('API case request and response snapshots', () => {
     tab.responseData.responseSnapshot = { status_code: 200, body: false }
     expect(apiCasePayload(tab, '不保存响应', false)).toMatchObject({ save_response: false, response: null })
     expect(apiCaseRequest().timeout).toBe(30)
+  })
+
+  it('snapshots field descriptions separately without sending them as HTTP data', () => {
+    const editableApi = { params: { page: 1 }, headers: { Accept: 'application/json' },
+      field_descriptions: { params: { page: '页码' }, headers: { Accept: '响应格式' }, body: { empty: '' } } }
+    const payload = apiCasePayload({ editableApi }, '分页')
+    expect(payload.field_descriptions).toEqual({ params: { page: '页码' }, headers: { Accept: '响应格式' }, body: {} })
+    expect(payload.request).not.toHaveProperty('field_descriptions')
+    expect(apiCaseRequestChanges({ ...editableApi, field_descriptions: { params: { page: '新说明' } } }, editableApi)).toEqual({})
+    payload.field_descriptions.params.page = '独立修改'
+    expect(editableApi.field_descriptions.params.page).toBe('页码')
+  })
+
+  it('keeps newer field descriptions dirty after an older case save', () => {
+    const submitted = { ...apiCaseRequest(), field_descriptions: apiFieldDescriptions({ params: { page: '旧说明' } }) }
+    const current = { ...submitted, field_descriptions: apiFieldDescriptions({ params: { page: '新说明' } }) }
+    const result = { request: apiCaseRequest(), field_descriptions: submitted.field_descriptions }
+    const rebased = rebaseApiCaseAfterSave(current, submitted, result)
+    expect(rebased.editable.field_descriptions.params.page).toBe('新说明')
+    expect(rebased.snapshot.field_descriptions.params.page).toBe('旧说明')
   })
 
   it('distinguishes a folder, API and API case with the same numeric ID', () => {

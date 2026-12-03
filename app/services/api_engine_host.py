@@ -189,6 +189,7 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
             prefix = prefix or next((row for row in selected if row.module == (item.get("module") or "")
                                      and row.service == (item.get("service") or "")), None)
             prefix = prefix or next((row for row in selected if not row.module and not row.service), None)
+            prefix = prefix or next((row for row in selected if row.module == '默认模块' and row.service == '默认服务'), None)
             if prefix:
                 item["base_url"] = prefix.url
         supplied = item.get("headers") or {}

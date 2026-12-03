@@ -28,7 +28,7 @@
 
       <el-table-column prop="value" label="参数值" min-width="200" align="left">
         <template #default="{ row }">
-          <el-input
+          <variable-input
             v-model="row.value"
             placeholder="参数值"
             size="small"
@@ -62,8 +62,9 @@
             placeholder="参数说明"
             size="small"
             spellcheck="false"
-            @input="updateModel"
+            @input="onDescriptionInput"
           />
+          <span v-if="row.description.trim() && !row.key.trim()" class="description-draft-hint">填写参数名后保存说明</span>
         </template>
       </el-table-column>
 
@@ -118,9 +119,16 @@
 <script setup>
 import { ref, watch, nextTick } from 'vue'
 import { EditPen, WarningFilled } from '@element-plus/icons-vue'
+import { apiCaseValueEqual } from '../utils/apiCase'
+import { hasVariableReference, parseVariableJson, stringifyVariableJson } from '../utils/apiVariables'
+import VariableInput from './VariableInput.vue'
 
 const props = defineProps({
   modelValue: {
+    type: Object,
+    default: () => ({})
+  },
+  descriptions: {
     type: Object,
     default: () => ({})
   },
@@ -130,10 +138,9 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'update:descriptions'])
 
 const rows = ref([])
-let isInitialized = false
 
 // 创建一行空数据
 const makeEmptyRow = () => ({
@@ -157,57 +164,72 @@ const ensureTrailingEmptyRow = () => {
   }
 }
 
-// 初始化：将 JSON 对象转换为行数据（仅在第一次）
-watch(() => props.modelValue, (newVal) => {
-  if (!isInitialized) {
-    if (newVal && typeof newVal === 'object' && Object.keys(newVal).length > 0) {
-      rows.value = Object.entries(newVal).map(([key, value]) => ({
-        key,
-        value: typeof value === 'string' ? value : JSON.stringify(value),
-        type: typeof value,
-        description: ''
-      }))
-    } else {
-      rows.value = []
-    }
-    ensureTrailingEmptyRow()
-    isInitialized = true
-  }
-}, { immediate: true, deep: true })
-
-// 重置初始化状态（用于刷新后重新加载数据）
-const resetInitialization = () => {
-  isInitialized = false
+const descriptionMap = () => {
+  // Like the HTTP object, the last row wins when names are duplicated.
+  const descriptions = Object.fromEntries(rows.value.filter(row => row.key.trim()).map(row => [row.key, row.description]))
+  return Object.fromEntries(Object.entries(descriptions).filter(([, text]) => text !== ''))
 }
 
-defineExpose({ resetInitialization })
-
-// 行内输入触发：更新模型 + 维护末尾空行
-const onRowInput = () => {
-  ensureTrailingEmptyRow()
-  updateModel()
-}
-
-// 更新模型：将行数据转换为 JSON 对象（跳过空 key 行）
-const updateModel = () => {
-  const result = {}
-  rows.value.forEach(row => {
-    if (!row.key.trim()) return  // 空 key 行不提交
+// Serialize values independently: documentation must never become HTTP data.
+const rowValues = () => Object.fromEntries(rows.value.filter(row => row.key.trim()).map(row => {
     try {
       let value = row.value
+      if (['number', 'boolean'].includes(row.type) && hasVariableReference(value)) return [row.key, value]
       if (row.type === 'number') {
         value = parseFloat(row.value)
       } else if (row.type === 'boolean') {
         value = row.value === 'true' || row.value === '1'
       } else if (row.type === 'array' || row.type === 'object') {
-        value = JSON.parse(row.value)
+        value = parseVariableJson(row.value)
       }
-      result[row.key] = value
+      return [row.key, value]
     } catch (e) {
-      result[row.key] = row.value
+      return [row.key, row.value]
     }
+}))
+
+const makeRow = (key, value, descriptions) => ({
+  key,
+  value: typeof value === 'string' ? value : stringifyVariableJson(value, 0) ?? '',
+  type: Array.isArray(value) ? 'array' : typeof value,
+  description: typeof descriptions[key] === 'string' ? descriptions[key] : '',
+})
+
+const syncModel = newVal => {
+  const value = newVal && typeof newVal === 'object' ? newVal : {}
+  // Own model echoes and save responses with identical values must preserve
+  // in-progress type/text edits and descriptions on a row without a name yet.
+  if (apiCaseValueEqual(rowValues(), value)) {
+    ensureTrailingEmptyRow()
+    return
+  }
+  const descriptions = { ...descriptionMap(), ...props.descriptions }
+  rows.value = Object.entries(value).map(([key, item]) => makeRow(key, item, descriptions))
+  ensureTrailingEmptyRow()
+}
+watch(() => props.modelValue, syncModel, { immediate: true, deep: true })
+watch(() => props.descriptions, descriptions => {
+  rows.value.forEach(row => {
+    if (row.key.trim()) row.description = typeof descriptions?.[row.key] === 'string' ? descriptions[row.key] : ''
   })
-  emit('update:modelValue', result)
+}, { deep: true })
+
+// Compatibility hook for save callers. Props are watched continuously now;
+// forcing a rebuild could read an older prop while a new input is propagating.
+const resetInitialization = () => ensureTrailingEmptyRow()
+defineExpose({ resetInitialization })
+
+const updateModel = () => emit('update:modelValue', rowValues())
+const updateDescriptions = () => emit('update:descriptions', descriptionMap())
+
+const onRowInput = () => {
+  ensureTrailingEmptyRow()
+  updateModel()
+  updateDescriptions()
+}
+const onDescriptionInput = () => {
+  ensureTrailingEmptyRow()
+  updateDescriptions()
 }
 
 // 删除行（删完末尾空行不见了再补回来）
@@ -215,6 +237,7 @@ const deleteRow = (index) => {
   rows.value.splice(index, 1)
   ensureTrailingEmptyRow()
   updateModel()
+  updateDescriptions()
 }
 
 // ── 批量编辑 ──
@@ -224,13 +247,9 @@ const bulkEditError = ref('')
 
 const openBulkEdit = () => {
   // 把当前已填的字段序列化成 JSON 给用户编辑
-  const obj = {}
-  rows.value.forEach(row => {
-    if (!row.key.trim()) return
-    obj[row.key] = row.value  // 批量编辑里只关心 key/value，类型由用户在 JSON 里写
-  })
+  const obj = rowValues()
   bulkEditText.value = Object.keys(obj).length > 0
-    ? JSON.stringify(obj, null, 2)
+    ? stringifyVariableJson(obj, 2)
     : '{\n  \n}'
   bulkEditError.value = ''
   bulkEditVisible.value = true
@@ -240,7 +259,7 @@ const applyBulkEdit = () => {
   const text = bulkEditText.value.trim()
   let parsed
   try {
-    parsed = text ? JSON.parse(text) : {}
+    parsed = text ? parseVariableJson(text) : {}
   } catch (e) {
     bulkEditError.value = `JSON 解析失败: ${e.message}`
     return
@@ -250,32 +269,16 @@ const applyBulkEdit = () => {
     return
   }
 
-  // 替换 rows，保留每条的类型推断
-  rows.value = Object.entries(parsed).map(([key, value]) => {
-    let typeName = typeof value
-    let strValue = value
-    if (Array.isArray(value)) {
-      typeName = 'array'
-      strValue = JSON.stringify(value)
-    } else if (typeName === 'object' && value !== null) {
-      typeName = 'object'
-      strValue = JSON.stringify(value)
-    } else {
-      strValue = String(value)
-    }
-    return {
-      key: String(key),
-      value: strValue,
-      type: typeName === 'undefined' ? 'string' : typeName,
-      description: ''
-    }
-  })
+  // Bulk JSON describes only values. Retain documentation for unchanged names;
+  // removed names disappear, and new names start without documentation.
+  const descriptions = descriptionMap()
+  rows.value = Object.entries(parsed).map(([key, value]) => makeRow(key, value, descriptions))
 
   ensureTrailingEmptyRow()
   bulkEditVisible.value = false
   bulkEditError.value = ''
   // 等下一帧 emit，避免输入框焦点状态干扰
-  nextTick(updateModel)
+  nextTick(() => { updateModel(); updateDescriptions() })
 }
 </script>
 
@@ -292,6 +295,13 @@ const applyBulkEdit = () => {
 
 .kv-table {
   width: 100%;
+}
+
+.description-draft-hint {
+  display: block;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 :deep(.el-input__inner),

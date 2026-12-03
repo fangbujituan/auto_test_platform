@@ -22,7 +22,8 @@
         </el-tag>
         <el-icon v-else class="tab-new-icon"><Plus /></el-icon>
         <span class="tab-title" :title="tab.name">{{ tab.name }}</span>
-        <span v-if="tab.modified" class="tab-dot"></span>
+        <el-icon v-if="tab.saving" class="tab-saving" role="status" aria-label="保存中" title="保存中"><Loading /></el-icon>
+        <span v-else-if="tab.modified" class="tab-dot" role="img" aria-label="未保存" title="有未保存的修改"></span>
         <el-icon class="tab-close" @click.stop="confirmClose(tab.id)">
           <Close />
         </el-icon>
@@ -88,7 +89,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { Close, Plus, ArrowLeft, ArrowRight, ArrowDown, Setting } from '@element-plus/icons-vue'
+import { Close, Loading, Plus, ArrowLeft, ArrowRight, ArrowDown, Setting } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 
 const props = defineProps({
@@ -434,6 +435,21 @@ onUnmounted(() => {
   border-radius: 50%;
   background: var(--el-color-warning);
   flex-shrink: 0;
+}
+
+.tab-saving {
+  font-size: 12px;
+  color: var(--app-accent-text, var(--el-color-primary));
+  flex-shrink: 0;
+  animation: tab-saving-spin 1s linear infinite;
+}
+
+@keyframes tab-saving-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-saving { animation: none; }
 }
 
 .tab-close {

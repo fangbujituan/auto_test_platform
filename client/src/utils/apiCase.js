@@ -1,5 +1,12 @@
 export const cloneApiValue = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
 
+// Field notes are documentation, independent of values sent over HTTP.
+export function apiFieldDescriptions(value = {}) {
+  return Object.fromEntries(['params', 'headers', 'body'].map(group => [group,
+    Object.fromEntries(Object.entries(value?.[group] || {}).filter(([, note]) => typeof note === 'string' && note !== '')),
+  ]))
+}
+
 const requestDefaults = {
   method: 'GET', base_url: '', path: '', headers: {}, params: {}, body: {},
   body_type: 'json', prefix_url_id: null, extracts: [], timeout: 30,
@@ -35,6 +42,7 @@ export function rebaseApiCaseAfterSave(current, submitted, result) {
     ...apiCaseRequest(result.request),
     name: result.name ?? submitted.name,
     description: result.description ?? '',
+    field_descriptions: apiFieldDescriptions(result.field_descriptions ?? submitted.field_descriptions),
     status: result.status ?? submitted.status,
   }
   const editable = cloneApiValue(current)
@@ -63,6 +71,7 @@ export function apiCasePayload(tab, name, saveResponse = false) {
   return {
     name: name.trim(),
     description: tab.editableApi.description || '',
+    field_descriptions: apiFieldDescriptions(tab.editableApi.field_descriptions),
     status: tab.editableApi.status ?? 1,
     request: apiCaseRequest(tab.editableApi),
     save_response: Boolean(saveResponse),

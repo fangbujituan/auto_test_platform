@@ -78,6 +78,23 @@ function observeSaveShortcut(editableApi) {
 }
 
 describe('interface case detail layout and name editing', () => {
+  it('highlights URL references and preserves their literal text when edited', async () => {
+    const { editableApi } = await mount(false)
+    editableApi.base_url = 'https://{{host}}'
+    editableApi.path = '/users/{{user_id}}'
+    await settle()
+    const baseUrl = host.querySelector('input[aria-label="基础 URL"]')
+    const path = host.querySelector('input[aria-label="接口路径"]')
+    expect(baseUrl.value).toBe('https://{{host}}')
+    expect(path.value).toBe('/users/{{user_id}}')
+    expect([...host.querySelectorAll('.api-request-bar .variable-reference')].map(node => node.textContent)).toEqual(['{{host}}', '{{user_id}}'])
+    path.value = '/orders/{{order.id}}'
+    path.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(editableApi.path).toBe('/orders/{{order.id}}')
+    expect(path.closest('.variable-input').querySelector('.variable-reference').textContent).toBe('{{order.id}}')
+  })
+
   it('shows the full breadcrumb above the request and only Send in the case toolbar', async () => {
     const { send } = await mount()
     const breadcrumb = host.querySelector('.case-breadcrumb')
@@ -136,7 +153,7 @@ describe('interface case detail layout and name editing', () => {
       expect(button.disabled).toBe(true)
       button.click()
     }
-    expect(host.querySelector('.api-save-interface-btn').classList.contains('is-loading')).toBe(true)
+    expect(host.querySelector('.api-save-interface-btn').classList.contains('is-loading')).toBe(false)
     expect(host.querySelector('.api-save-btn')).toBeNull()
     expect(send).not.toHaveBeenCalled()
     expect(save).not.toHaveBeenCalled()
@@ -148,6 +165,15 @@ describe('interface case detail layout and name editing', () => {
     expect(send).toHaveBeenCalledOnce()
     expect(save).toHaveBeenCalledOnce()
     expect(host.querySelector('.api-save-btn')).toBeNull()
+    expect(saveAsCase).not.toHaveBeenCalled()
+  })
+
+  it('keeps Save as case disabled without displaying the interface save spinner', async () => {
+    const { saveAsCase } = await mount(false, {}, { saving: true })
+    const button = host.querySelector('.api-save-btn')
+    expect(button.disabled).toBe(true)
+    expect(button.classList.contains('is-loading')).toBe(false)
+    button.click()
     expect(saveAsCase).not.toHaveBeenCalled()
   })
 

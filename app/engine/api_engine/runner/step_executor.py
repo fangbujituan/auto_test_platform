@@ -72,9 +72,8 @@ class StepExecutor:
                 prepared = replace(spec, **changes, body_provided=True if not json_equal(changes['body'], spec.body) else spec.body_provided)
                 if ctx.redactor: ctx.redactor.collect(changes)
             rendered = working.render_request(prepared)
+            rendered = replace(rendered, url=working.resolve_full_url(rendered), base_url=None)
             ctx.warnings.extend(working.warnings)
-            rendered = replace(rendered, url=ctx.resolve_full_url(rendered), base_url=None,
-                headers=ctx.merge_global_params_into_headers(rendered.headers))
             check_target(rendered.url, ctx.policy)
             # Rendered rules are validated again: runtime values cannot bypass type checks.
             # Current-step extracted values are resolved when checks run, after extraction.
@@ -234,7 +233,8 @@ class StepExecutor:
                 response_data['body_raw'] = response_data['body_raw'].decode(response.encoding or 'utf-8', errors='replace')
         try:
             output = ctx.control.call(run_script, script, request_data, response_data, ctx.variables,
-                                      limits, timeout=limits['timeout'], cleanup=cleanup)
+                                      limits, ctx.policy.get('database_connections'),
+                                      timeout=limits['timeout'], cleanup=cleanup)
         except (RunCancelled, OwnershipLost):
             raise
         except Exception as exc:

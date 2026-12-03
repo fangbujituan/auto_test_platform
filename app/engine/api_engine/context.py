@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
+import json
 from uuid import uuid4
 
 from .variables.resolver import VariableResolver
@@ -71,20 +72,40 @@ class ExecutionContext:
         return rendered
 
     def render_request(self, spec):
+        retry = dict(spec.retry)
+        if 'idempotency_key' in retry:
+            retry['idempotency_key'] = self.render(retry['idempotency_key'], string=True)
         return replace(spec, name=self.render(spec.name, string=True), url=self.render(spec.url, string=True),
-            base_url=self.render(spec.base_url, string=True), headers=self.render(spec.headers),
+            base_url=self.render(spec.base_url, string=True), headers=self.render_headers(spec.headers),
             params=self.render(spec.params), body=self.render(spec.body),
             module=self.render(spec.module, string=True), service=self.render(spec.service, string=True),
             assertions=list(spec.assertions),
-            extracts=[replace(e, expression=self.render(e.expression, string=True)) for e in spec.extracts],
-            poll=dict(spec.poll), auth=self.render(spec.auth))
+            extracts=[replace(e, expression=self.render(e.expression, string=True), default=self.render(e.default))
+                      for e in spec.extracts],
+            retry=retry, poll=dict(spec.poll), auth=self.render(spec.auth))
+
+    def render_headers(self, headers):
+        # Header values are text even when a complete placeholder resolves to a
+        # typed script value. JSON bodies retain their native types separately.
+        values = self.render(headers)
+        return {name: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
+                for name, value in values.items()}
+
+    def request_base_url(self, spec):
+        """Select a request's original base without rendering its variables."""
+        base = spec.base_url or self.prefix_urls.get(str(spec.prefix_url_id), '')
+        if not base:
+            base = self.prefix_urls.get(f'{spec.module or ""}:{spec.service or ""}', self.prefix_urls.get('default', ''))
+        return base
 
     def resolve_full_url(self, spec):
         if spec.url.startswith(('https://', 'http://')):
             return spec.url
-        base = spec.base_url or self.prefix_urls.get(str(spec.prefix_url_id), '')
-        if not base:
-            base = self.prefix_urls.get(f'{spec.module or ""}:{spec.service or ""}', self.prefix_urls.get('default', ''))
+        base = self.request_base_url(spec)
+        if not spec.base_url:
+            # Configured prefixes are still templates here. Resolve them after
+            # the pre-script using the same variables as URL, headers and body.
+            base = self.render(base, string=True)
         return base.rstrip('/') + '/' + spec.url.lstrip('/') if base else spec.url
 
     def merge_global_params_into_headers(self, headers):

@@ -287,14 +287,24 @@ def validate(spec, context=None):
                 path_url = resolver.render_string(req.url, static_values)
                 request_base = resolver.render_string(req.base_url, static_values)
                 target_base = resolver.render_string(target.get('base_url'), static_values)
+                if (context and not target_base and not request_base
+                        and not path_url.startswith(('http://', 'https://'))):
+                    # Context prefixes participate in the same validation as an
+                    # explicit base URL, using this data row's static values.
+                    # A pre-script output must defer checking until it exists.
+                    prefix_source = context.request_base_url(replace(req, base_url=None,
+                        module=resolver.render_string(req.module, static_values),
+                        service=resolver.render_string(req.service, static_values)))
+                    request_base = resolver.render_string(prefix_source, static_values)
+                    unknown_prefix = resolver.missing_keys - known
+                    if unknown_prefix and not (spec.mode == 'debug' and spec.allow_missing_variables):
+                        fail('Missing variables: ' + ', '.join(sorted(unknown_prefix)), path+'.base_url')
                 if resolver.missing_keys:
                     continue
                 if target_base and path_url.startswith(('http://','https://')):
                     parts = urlsplit(path_url)
                     path_url = parts.path + ('?' + parts.query if parts.query else '')
                 url = path_url if path_url.startswith(('https://','http://')) else (target_base or request_base or '').rstrip('/')+'/'+path_url.lstrip('/')
-                if context and not url.startswith(('https://','http://')):
-                    url = context.resolve_full_url(replace(req,url=path_url,base_url=request_base))
                 try:
                     resolved = urlsplit(url)
                     sources = (path_url, request_base or '', target_base or '')

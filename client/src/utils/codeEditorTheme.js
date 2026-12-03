@@ -12,9 +12,11 @@ export const codeEditorTheme = EditorView.theme({
     overflow: 'auto',
     fontFamily: "'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace",
     fontSize: '13px',
+    letterSpacing: '0',
+    fontVariantLigatures: 'none',
     lineHeight: '22px'
   },
-  '.cm-content': { padding: '14px 52px 14px 16px', caretColor: 'var(--app-accent-text, var(--el-color-primary))' },
+  '.cm-content': { padding: '14px 52px 14px 16px', caretColor: 'var(--app-accent-text, var(--el-color-primary))', letterSpacing: '0' },
   '.cm-line': { padding: '0' },
   '.code-json-key': { color: 'light-dark(#a31515, #f48771)' },
   '.code-json-string, .code-json-literal': { color: 'light-dark(#0451a5, #9cdcfe)' },
@@ -67,6 +69,6 @@ const indentGuides = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations })
 
-export function jsonEditorExtensions() {
-  return [json(), indentUnit.of('  '), syntaxHighlighting(jsonHighlightStyle), indentGuides]
+export function jsonEditorExtensions({ highlight = true } = {}) {
+  return [json(), indentUnit.of('  '), highlight ? syntaxHighlighting(jsonHighlightStyle) : [], indentGuides]
 }

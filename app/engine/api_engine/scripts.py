@@ -10,12 +10,14 @@ from copy import deepcopy
 import hashlib
 import hmac
 import json
+import math
 import operator
 import time
 import uuid
 
 from app.config.api_scripts import script_limits
 from ._utils import json_equal
+from .database import execute_database, validate_sql
 
 _ALLOWED = (ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.If, ast.For, ast.Assert,
     ast.Pass, ast.Name, ast.Load, ast.Store, ast.Constant, ast.Dict, ast.List, ast.Tuple,
@@ -80,11 +82,37 @@ def active_script(value):
 
 
 class PythonScript:
-    def __init__(self, request, response, variables, limits):
+    def __init__(self, request, response, variables, limits, database_connections=None):
         self.request, self.response = deepcopy(request), deepcopy(response)
         self.variables = deepcopy(variables)
         self.writes, self.locals, self.logs, self.assertions = {}, {}, [], []
         self.limits, self.steps, self.line, self.log_bytes = limits, 0, 1, 0
+        # Host policy is private runtime state, never part of ctx or script values.
+        self.database_connections = database_connections if isinstance(database_connections, dict) else {}
+
+    def wait(self, milliseconds):
+        if isinstance(milliseconds, bool) or not isinstance(milliseconds, (int, float)) or not math.isfinite(milliseconds) or milliseconds < 0:
+            raise ValueError('等待时间必须为有限的非负毫秒数')
+        if milliseconds >= self.limits['timeout'] * 1000:
+            raise ValueError('单次等待必须小于脚本总超时，执行代码和数据库查询也计入该超时')
+        # The interpreter runs inside the existing killable script process, so
+        # cumulative waits still obey its deadline, cancellation and ownership.
+        time.sleep(milliseconds / 1000)
+
+    def query_database(self, connection_id, sql, params=None):
+        if not isinstance(connection_id, str) or not connection_id:
+            raise ValueError('请选择当前项目的数据库连接')
+        connection = self.database_connections.get(connection_id)
+        if not isinstance(connection, dict) or not isinstance(connection.get('url'), str) or not connection['url'].strip():
+            raise ValueError('当前项目没有可用的该数据库连接')
+        if validate_sql(sql) != 'SELECT':
+            raise ValueError('脚本数据库查询仅支持 SELECT')
+        if params is None:
+            params = {}
+        if not isinstance(params, dict) or any(not isinstance(key, str) for key in params):
+            raise ValueError('SQL 参数必须是具名参数对象')
+        # A script cannot opt into writes, even on a writable workflow connection.
+        return execute_database({**connection, 'read_only': True}, sql, params, self.limits['max_value_bytes'])
 
     def bounded(self, value):
         # Walk incrementally instead of serializing first: repeated references in
@@ -231,6 +259,7 @@ class PythonScript:
             'min': min, 'max': max, 'sum': sum, 'sorted': sorted, 'abs': abs, 'round': round,
             'ctx.variables.get': lambda name, default=None: deepcopy(self.variables.get(name,default)),
             'ctx.variables.set': self.set_variable, 'ctx.log': self.log, 'print': self.log,
+            'ctx.wait': self.wait, 'ctx.db.query': self.query_database,
             'ctx.check': self.check,
             'ctx.assert_equal': lambda actual,expected,name='脚本断言': self.check(json_equal(actual,expected),name,expected,actual),
             'ctx.response.json': lambda: deepcopy(self.response['body']) if self.response is not None else None,
@@ -265,8 +294,8 @@ class PythonScript:
         raise ValueError('不支持的调用：' + path)
 
 
-def run_script(script, request, response, variables, limits):
-    runtime = PythonScript(request,response,variables,limits)
+def run_script(script, request, response, variables, limits, database_connections=None):
+    runtime = PythonScript(request,response,variables,limits,database_connections)
     started = time.monotonic()
     error = None
     try:

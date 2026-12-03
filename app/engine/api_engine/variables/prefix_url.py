@@ -87,13 +87,10 @@ def load_project_variables(
         for record in GlobalVariable.query.filter_by(project_id=project_id).all():
             variables[record.name] = record.value
         # 2. 环境变量（优先级高，覆盖同名）
-        if environment_id is not None:
-            env_records = EnvironmentVariable.query.filter_by(
-                project_id=project_id, environment_id=environment_id
-            ).all()
-        else:
-            # 兼容老调用：environment_id=None 时加载该项目全部 EnvironmentVariable
-            env_records = []
+        # 未选择环境时仅兼容旧的未绑定记录，不混入其他环境的同名变量。
+        env_records = EnvironmentVariable.query.filter_by(
+            project_id=project_id, environment_id=environment_id
+        ).all()
         for record in env_records:
             variables[record.name] = record.value
     except Exception as exc:  # pragma: no cover

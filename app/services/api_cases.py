@@ -8,6 +8,7 @@ from app.models.api import Api
 from app.models.case import TestCase
 from app.models.env_variable import Environment, PrefixUrl
 from app.services.api_engine_host import HostError
+from app.services.api_field_descriptions import validate_field_descriptions
 from app.utils.permission import validate_project_reference
 
 
@@ -52,6 +53,7 @@ def serialize_case(case, api=None):
         "request_overrides": {key: deepcopy(value) for key, value in (case.request_overrides or {}).items()
                               if key in REQUEST_FIELDS},
         "request": effective, "response_snapshot": deepcopy(case.response_snapshot),
+        "field_descriptions": deepcopy(case.field_descriptions or {}),
         "status": case.status, "priority": case.priority,
         "sort_order": case.sort_order,
         # Keep existing /api/cases clients useful while exposing the richer request.
@@ -115,7 +117,7 @@ def validate_request(value, project_id):
 def save_case(api, data, case=None):
     if not isinstance(data, dict):
         raise HostError("invalid_case", "请求体必须是 JSON 对象")
-    unknown = set(data) - {"name", "description", "status", "request", "save_response", "response"}
+    unknown = set(data) - {"name", "description", "status", "request", "save_response", "response", "field_descriptions"}
     if unknown:
         raise HostError("invalid_case", "存在不支持的用例字段", details={"fields": sorted(unknown)})
     name = data.get("name", case.name if case is not None else None)
@@ -133,6 +135,8 @@ def save_case(api, data, case=None):
             raise HostError("invalid_case", "response 必须是响应对象或 null")
         _finite_json(response, "response")
     incoming = validate_request(data.get("request", {}), api.project_id)
+    descriptions = (validate_field_descriptions(data['field_descriptions']) if 'field_descriptions' in data
+                    else deepcopy(api.field_descriptions or {}) if case is None else None)
     baseline = source_request(api)
     overrides = {key: deepcopy(value) for key, value in (case.request_overrides or {}).items()
                  if key in REQUEST_FIELDS} if case is not None else {}
@@ -145,8 +149,10 @@ def save_case(api, data, case=None):
         for key in ("assertions", "pre_script", "post_script"):
             overrides[key] = deepcopy(incoming.get(key, baseline[key]))
         case = TestCase(api_id=api.id, project_id=api.project_id, status=1,
-                        expected_status=None, expected_response=None)
+                        expected_status=None, expected_response=None, field_descriptions=descriptions)
         db.session.add(case)
+    elif descriptions is not None:
+        case.field_descriptions = descriptions
     case.name = name.strip()
     case.request_overrides = overrides
     for key in ("description", "status"):

@@ -7,6 +7,7 @@
       </el-button>
     </div>
 
+    <p class="variable-help" v-pre>Header 值支持变量引用，例如 Bearer {{token}}；请求发送前会使用当前环境和前置脚本变量替换。</p>
     <el-table :data="params" border style="width: 100%" v-loading="loading" size="small">
       <el-table-column label="参数名" min-width="160">
         <template #default="{ row }">
@@ -140,6 +141,7 @@ const deleteRow = async (row, index) => {
 </script>
 
 <style scoped>
+.variable-help { margin: 0 0 12px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 .global-params-panel {
   height: 100%;
 }

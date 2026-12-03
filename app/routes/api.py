@@ -22,6 +22,7 @@ from app.engine.api_engine import (
 )
 from app.schemas.common import MessageResponseSchema
 from app.services import api_engine_host as host
+from app.services.api_field_descriptions import validate_field_descriptions
 
 api_blp = Blueprint(
     "api", __name__,
@@ -31,6 +32,20 @@ api_blp = Blueprint(
 
 # 向后兼容
 api_bp = api_blp
+
+
+@api_blp.route('/script-database-connections')
+class ScriptDatabaseConnectionsView(MethodView):
+    @login_required
+    @check_project_permission('read')
+    def get(self, project_id):
+        """List project connection labels without exposing deployment secrets."""
+        from app.services.automation_plans import database_connections
+        values = [{'id': key, 'name': value.get('name') if isinstance(value.get('name'), str) and value['name'].strip() else key}
+                  for key, value in database_connections(project_id).items()
+                  if isinstance(key, str) and key and isinstance(value, dict)
+                  and isinstance(value.get('url'), str) and value['url'].strip()]
+        return jsonify(code=0, data=values)
 
 
 @api_blp.route("")
@@ -77,6 +92,7 @@ class ApisView(MethodView):
         data = request.get_json()
         from app.services.api_script_config import validate_execution_config
         validate_execution_config(data)
+        descriptions = validate_field_descriptions(data.get('field_descriptions', {}))
         validate_project_reference(ApiFolder, data.get("folder_id"), project_id)
         validate_project_reference(PrefixUrl, data.get("prefix_url_id"), project_id,
                                    parent_model=Environment, parent_key="environment_id")
@@ -94,6 +110,7 @@ class ApisView(MethodView):
                 params=data.get("params", {}),
                 body=data.get("body", {}),
                 body_type=data.get("body_type", "json"),
+                field_descriptions=descriptions,
                 response_example=data.get("response_example", {}),
                 prefix_url_id=data.get("prefix_url_id"),
                 status=data.get("status", 1),
@@ -150,6 +167,8 @@ class ApiDetailView(MethodView):
         data = request.get_json()
         from app.services.api_script_config import validate_execution_config
         validate_execution_config(data)
+        if 'field_descriptions' in data:
+            data['field_descriptions'] = validate_field_descriptions(data['field_descriptions'])
         validate_project_reference(ApiFolder, data.get("folder_id"), project_id)
         validate_project_reference(PrefixUrl, data.get("prefix_url_id"), project_id,
                                    parent_model=Environment, parent_key="environment_id")
@@ -157,7 +176,7 @@ class ApiDetailView(MethodView):
         try:
             for field in [
                 "name", "description", "folder_id", "method", "path",
-                "base_url", "headers", "params", "body", "body_type",
+                "base_url", "headers", "params", "body", "body_type", "field_descriptions",
                 "response_example", "prefix_url_id", "status", "category", "tags",
                 # api_engine 引擎能力字段（Phase 2 新增）
                 "assertions", "extracts", "timeout", "pre_script", "post_script",

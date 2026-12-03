@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import math
-import re
 from copy import deepcopy
 
 from ._utils import json_equal
+from .database import validate_sql
 from .scripts import active_script, script_outputs, validate_script
 from .variables.resolver import VARIABLE_PATTERN
 
@@ -43,52 +43,6 @@ def number(value, path, *, integer=False, maximum=1000):
         fail('Expected an integer or a variable reference', path)
     if value > maximum:
         fail('Value exceeds the workflow limit', path)
-
-
-def validate_sql(sql):
-    """Only a single parameterized DML/query statement. Never interpolate values."""
-    if not isinstance(sql, str) or not sql.strip() or len(sql.encode()) > 100_000:
-        raise ValueError('SQL must be a nonempty string within 100000 bytes')
-    # Reject comments and multiple statements; quoted semicolons are fine.
-    # Deliberately exclude DDL, PRAGMA, CALL, COPY and SELECT INTO / OUTFILE.
-    tokens, quote, index = [], None, 0
-    sanitized = []
-    while index < len(sql):
-        char = sql[index]
-        if quote:
-            if char == quote:
-                if index + 1 < len(sql) and sql[index + 1] == quote:
-                    index += 2
-                    continue
-                quote = None
-            elif char == '\\':
-                raise ValueError('Use named parameters for SQL strings containing backslashes')
-            index += 1
-            continue
-        if char in "'\"`":
-            quote = char
-            sanitized.append(' ')
-        elif sql[index:index + 2] in ('--', '/*') or char == '#':
-            raise ValueError('SQL comments are not supported')
-        else:
-            sanitized.append(char)
-        index += 1
-    if quote:
-        raise ValueError('Unterminated SQL string')
-    text = ''.join(sanitized).strip()
-    if text.endswith(';'):
-        text = text[:-1].rstrip()
-    if ';' in text:
-        raise ValueError('Only one SQL statement is allowed')
-    words = re.findall(r'[A-Za-z_]+', text.upper())
-    operation = words[0] if words else ''
-    if operation not in {'SELECT', 'INSERT', 'UPDATE', 'DELETE'}:
-        raise ValueError('Only SELECT, INSERT, UPDATE and DELETE are supported')
-    if operation == 'SELECT' and any(word in {'INTO', 'OUTFILE', 'DUMPFILE', 'FOR', 'LOCK'} for word in words):
-        raise ValueError('SELECT must not write data or acquire an explicit lock')
-    if '{{' in sql or '}}' in sql:
-        raise ValueError('Use named SQL parameters (:name) and params instead of SQL interpolation')
-    return operation
 
 
 def validate_workflow(spec, known, policy):

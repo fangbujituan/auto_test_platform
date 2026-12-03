@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test:skill-evaluation": "vitest run src/views/SkillEvaluationWorkbench.test.js src/views/SkillEvaluationWorkbench.render.test.js src/components/skill-evaluation src/utils/skillEvaluation.test.js src/api/skillEvaluation.test.js src/utils/dashboard.test.js src/components/AppHeader.test.js",
     "test:files": "vitest run src/api/files.test.js src/views/Files.test.js src/views/Toolbox.files.test.js",
-    "test:engine": "vitest run src/utils/apiEngine.test.js src/utils/apiRequestTarget.test.js src/api/apiEngine.test.js src/utils/requestCurl.test.js src/utils/requestCurlHighlight.test.js src/utils/responseBody.test.js src/components/ApiDetailPanel.test.js src/components/JsonEditor.test.js src/components/ResponseBodyViewer.test.js src/views/ProjectDetail.test.js src/utils/apiCase.test.js src/components/ApiAssertionsEditor.test.js src/components/ApiScriptEditor.test.js"
+    "test:engine": "vitest run src/utils/apiVariables.test.js src/utils/apiVariableJson.test.js src/utils/automationStepForm.test.js src/utils/apiEngine.test.js src/utils/apiRequestTarget.test.js src/api/apiEngine.test.js src/utils/requestCurl.test.js src/utils/requestCurlHighlight.test.js src/utils/responseBody.test.js src/components/ApiDetailPanel.test.js src/components/ApiDetailPanel.fields.test.js src/components/ApiTabs.test.js src/components/KeyValueEditor.test.js src/components/VariableInput.test.js src/components/JsonEditor.test.js src/components/ResponseBodyViewer.test.js src/views/ProjectDetail.test.js src/utils/apiCase.test.js src/components/ApiAssertionsEditor.test.js src/components/ApiScriptEditor.test.js"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

@@ -528,8 +528,10 @@ class ApiEngine:
             collection.requests[i] = replace(request, base_url=base or None)
         from flask import current_app
         from app.config.api_scripts import script_limits
+        from app.services.automation_plans import database_connections
         ctx = ExecutionContext(project_id=collection.project_id, environment_id=collection.environment_id,
-            policy={"script_limits": script_limits(current_app.config)},
+            policy={"script_limits": script_limits(current_app.config),
+                    "database_connections": database_connections(collection.project_id)},
             initial_variables=collection.initial_variables, project_variables=variables,
             global_headers=merge_global_params(project_id=collection.project_id, headers={}))
         return self.run(collection, context=ctx, reporters=extra_reporters)

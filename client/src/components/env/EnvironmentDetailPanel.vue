@@ -76,6 +76,7 @@
           <el-icon><Plus /></el-icon> 新增
         </el-button>
       </div>
+      <p class="variable-help" v-pre>选中此环境后，请求中的 {{变量名}} 会读取对应变量值；前置脚本可通过 ctx.variables.get("变量名") 读取。</p>
       <el-table :data="envVariables" border style="width: 100%" v-loading="loadingVars" size="small">
         <el-table-column label="变量名" min-width="180">
           <template #default="{ row }">
@@ -302,6 +303,7 @@ const deleteVarRow = async (row, index) => {
 .env-detail-panel {
   height: 100%;
 }
+.variable-help { margin: 0 0 12px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 
 .panel-title-bar {
   display: flex;

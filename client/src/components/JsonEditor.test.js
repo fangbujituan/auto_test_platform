@@ -5,7 +5,7 @@ import { redo, undo } from '@codemirror/commands'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import JsonEditor from './JsonEditor.vue'
 
-let app, host
+let app, host, component
 const listeners = []
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 const rangeRectsDescriptor = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
@@ -36,17 +36,21 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(value = {}, placeholder = '') {
-  const model = reactive({ value, placeholder })
+async function mount(value = {}, placeholder = '', options = {}) {
+  const model = reactive({ value, placeholder, mode: 'json', draftState: null, instanceKey: 0, ...options })
   const updates = vi.fn(value => { model.value = value })
+  const validity = vi.fn()
   host = document.createElement('div')
   document.body.append(host)
   app = createApp({ render: () => h(JsonEditor, {
-    modelValue: model.value, placeholder: model.placeholder, plain: true, 'onUpdate:modelValue': updates
+    key: model.instanceKey, ref: value => { component = value },
+    modelValue: model.value, placeholder: model.placeholder, mode: model.mode, draftState: model.draftState,
+    plain: true, 'onUpdate:modelValue': updates, onValidity: validity,
+    'onUpdate:draftState': value => { model.draftState = value },
   }) })
   app.mount(host)
   await settle()
-  return { model, updates, view: EditorView.findFromDOM(host.querySelector('.cm-editor')) }
+  return { model, updates, validity, view: EditorView.findFromDOM(host.querySelector('.cm-editor')) }
 }
 
 function edit(view, text, anchor = text.length) {
@@ -59,6 +63,110 @@ function clipboard(writeText) {
 }
 
 describe('editable request JSON', () => {
+  it.each([
+    ['{{payload}}', '{{payload}}'],
+    ['{"id":{{user_id}}}', { id: '{{user_id}}' }],
+    ['{"id": {{ user_id }}, "items": [{{item-list}}, false]}', { id: '{{ user_id }}', items: ['{{item-list}}', false] }],
+  ])('accepts unquoted reference values: %s', async (text, value) => {
+    const { view, model, updates, validity } = await mount({ old: true })
+    edit(view, text)
+    expect(component.flush()).toBe(true)
+    await settle()
+    expect(updates).toHaveBeenCalledExactlyOnceWith(value)
+    expect(model.value).toEqual(value)
+    expect(validity).toHaveBeenLastCalledWith(true)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(view.state.doc.toString()).toBe(text)
+    expect(model.draftState).toBeNull()
+  })
+
+  it.each([
+    { text: '"{{payload}}"', value: '{{payload}}' },
+    { text: '{"id":"{{ user_id }}","object":"{{data.object}}","list":["{{item-list}}"]}',
+      value: { id: '{{ user_id }}', object: '{{data.object}}', list: ['{{item-list}}'] } },
+  ])('keeps quoted JSON references for server-side resolution: $text', async ({ text, value }) => {
+    const { view, model, validity } = await mount()
+    edit(view, text)
+    expect(component.flush()).toBe(true)
+    await settle()
+    expect(model.value).toEqual(value)
+    expect(validity).toHaveBeenLastCalledWith(true)
+    expect(model.draftState).toBeNull()
+    expect(view.state.doc.toString()).toBe(text)
+  })
+
+  it('restores an invalid draft across remounts and clears it after correction', async () => {
+    const { view, model, updates, validity } = await mount({ old: true })
+    edit(view, '{"id":{{user_id}}')
+    expect(component.flush()).toBe(false)
+    model.instanceKey += 1
+    await settle()
+    const restored = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+    expect(restored.state.doc.toString()).toBe('{"id":{{user_id}}')
+    expect(component.flush()).toBe(false)
+    expect(updates).not.toHaveBeenCalled()
+    edit(restored, '{"id":{{user_id}}}')
+    expect(component.flush()).toBe(true)
+    await settle()
+    expect(model.value).toEqual({ id: '{{user_id}}' })
+    expect(model.draftState).toBeNull()
+    expect(validity).toHaveBeenLastCalledWith(true)
+  })
+
+  it('displays stored references without quotes and restores them after switching tabs', async () => {
+    const { view, model } = await mount({ id: '{{user_id}}', text: 'Bearer {{token}}' })
+    expect(view.state.doc.toString()).toBe('{\n  "id": {{user_id}},\n  "text": "Bearer {{token}}"\n}')
+    model.instanceKey += 1
+    await settle()
+    expect(EditorView.findFromDOM(host.querySelector('.cm-editor')).state.doc.toString()).toBe(view.state.doc.toString())
+    expect(model.value).toEqual({ id: '{{user_id}}', text: 'Bearer {{token}}' })
+  })
+
+  it('marks only references blue in JSON and Raw, and updates marks without changing typed text', async () => {
+    const { view, model } = await mount({ id: '{{user_id}}', text: 'Bearer {{token}}' })
+    const highlighted = () => Array.from(host.querySelectorAll('.code-variable-reference'), node => node.textContent).join('')
+    expect(highlighted()).toBe('{{user_id}}{{token}}')
+    edit(view, '{"id": {{other}}, "text": "ordinary"}')
+    expect(highlighted()).toBe('{{other}}')
+    expect(component.flush()).toBe(true)
+    await settle()
+    model.mode = 'raw'
+    await settle()
+    edit(view, 'Bearer {{token}}')
+    expect(highlighted()).toBe('{{token}}')
+    expect(component.flush()).toBe(true)
+    await settle()
+    expect(model.value).toBe('Bearer {{token}}')
+    edit(view, 'Bearer token')
+    expect(highlighted()).toBe('')
+  })
+
+  it('keeps JSON key colors after bare references and leaves template-like keys literal', async () => {
+    const { view } = await mount({ first: '{{id}}', second: '{{value}}', '{{key}}': 'literal' })
+    const keys = () => Array.from(host.querySelectorAll('.code-json-key'), node => node.textContent)
+    expect(keys()).toEqual(['"first"', '"second"', '"{{key}}"'])
+    expect(Array.from(host.querySelectorAll('.code-variable-reference'), node => node.textContent)).toEqual(['{{id}}', '{{value}}'])
+    edit(view, '{"a": {{id}}, "b": [1, true, null], "c": "hello"}')
+    expect(keys()).toEqual(['"a"', '"b"', '"c"'])
+    expect(host.querySelector('.code-json-number').textContent).toBe('1')
+  })
+
+  it('edits Raw text without JSON quoting or parsing and can switch back to JSON mode', async () => {
+    const { view, model, validity } = await mount('token={{token}}', '', { mode: 'raw' })
+    expect(view.state.doc.toString()).toBe('token={{token}}')
+    expect(view.contentDOM.getAttribute('aria-label')).toBe('请求原始正文')
+    edit(view, 'Hello {{ user_name }}\nnot JSON')
+    expect(component.flush()).toBe(true)
+    await settle()
+    expect(model.value).toBe('Hello {{ user_name }}\nnot JSON')
+    expect(validity).toHaveBeenLastCalledWith(true)
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    model.mode = 'json'
+    await settle()
+    expect(view.state.doc.toString()).toBe(JSON.stringify(model.value))
+    expect(view.contentDOM.getAttribute('aria-label')).toBe('请求 JSON')
+  })
+
   it('uses an editable JSON surface with the shared token classes, indentation guides and copy icon', async () => {
     const { view } = await mount({ nested: { name: 'value', count: 3, enabled: true } })
     expect(host.querySelector('textarea')).toBeNull()

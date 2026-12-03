@@ -1,4 +1,6 @@
 """Persistence round trips and explicit additive schema upgrade."""
+import sqlite3
+
 import pytest
 from flask import Flask
 from sqlalchemy import inspect, text
@@ -7,6 +9,8 @@ from app.models.api import Api
 from app.engine.api_engine.loaders.test_case_loader import TestCaseLoader
 from app.migrations.api_scripts_migration import migrate_api_scripts_schema, run_migration
 from app.tests.test_api_cases import app, client_for, create, BASE
+from app.tests.test_api_cases import CaseTransport
+from app.engine.api_engine import ApiEngine
 
 
 def test_editor_fields_survive_api_tree_case_and_loader(app):
@@ -46,6 +50,81 @@ def test_invalid_editor_configuration_is_not_saved(app, bad):
     assert client.post(BASE, json={'name': 'bad', 'request': bad}, headers=headers).status_code == 422
     with app.app_context():
         assert db.session.get(Api,1).assertions[0]['config']['expected'] == 201
+
+
+def test_script_database_choices_are_project_scoped_and_hide_configuration(app):
+    app.config['API_ENGINE_PROJECT_POLICIES'] = {
+        '1': {'database_connections': {
+            'orders': {'name': 'Orders', 'url': 'mysql://user:secret@private-host/db', 'read_only': False},
+            'reports': {'url': 'sqlite:///private-report.sqlite'},
+            'invalid': {}, 'blank': {'url': ''}, 'bad': 'private-value',
+        }},
+        '2': {'database_connections': {'other': {'name': 'Other project', 'url': 'sqlite:///private.sqlite'}}},
+    }
+    client, headers = client_for(app)
+    response = client.get('/api/projects/1/apis/script-database-connections', headers=headers)
+    assert response.status_code == 200
+    assert response.json == {'code': 0, 'data': [{'id': 'orders', 'name': 'Orders'}, {'id': 'reports', 'name': 'reports'}]}
+    assert 'private' not in response.get_data(as_text=True) and 'secret' not in response.get_data(as_text=True)
+    assert client.get('/api/projects/2/apis/script-database-connections', headers=headers).status_code == 403
+    # The named route must coexist with normal API detail paths.
+    assert client.get('/api/projects/1/apis/1', headers=headers).status_code == 200
+
+
+def test_script_database_choices_use_existing_project_read_permission(app):
+    path = '/api/projects/1/apis/script-database-connections'
+    assert app.test_client().get(path).status_code == 401
+    client, headers = client_for(app, 2)
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.json == {'code': 0, 'data': []}
+    assert client.get('/api/projects/2/apis/script-database-connections', headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize('entry', ['api', 'draft', 'case'])
+def test_default_debug_entries_execute_database_template_with_project_connection(app, tmp_path, monkeypatch, entry):
+    path = tmp_path / 'script-orders.sqlite'
+    foreign_path = tmp_path / 'foreign-project.sqlite'
+    with sqlite3.connect(path) as connection:
+        connection.execute('CREATE TABLE orders (id INTEGER)')
+        connection.execute('INSERT INTO orders VALUES (42)')
+    app.config['API_ENGINE_PROJECT_POLICIES'] = {
+        '1': {'database_connections': {'orders': {'url': f'sqlite:///{path}'}}},
+        '2': {'database_connections': {'foreign': {'url': f'sqlite:///{foreign_path}'},
+                                      'orders': {'url': f'sqlite:///{foreign_path}'}}},
+    }
+    assert app.config.get('API_ENGINE_V2_ENABLED', False) is False
+    transport = CaseTransport()
+    monkeypatch.setattr('app.routes.api.get_api_engine', lambda: ApiEngine(http_client=transport, default_reporters=[]))
+    client, headers = client_for(app)
+    prepared = {'method': 'GET', 'path': '/orders', 'base_url': 'https://example.test',
+                'params': {'id': '{{order_id}}'}, 'assertions': [{'type': 'status_code', 'config': {'expected': 200}}],
+                'pre_script': {'language': 'python', 'enabled': True, 'code':
+                    'result = ctx.db.query("orders", "SELECT id FROM orders")\nctx.variables.set("order_id", result["rows"][0]["id"])\nctx.wait(1)'}}
+    if entry == 'api':
+        saved = client.put('/api/projects/1/apis/1', json=prepared, headers=headers)
+        assert saved.status_code == 200
+        url, payload = '/api/projects/1/apis/1/test', {}
+    elif entry == 'case':
+        saved = create(client, headers, request=prepared)
+        url, payload = f"{BASE}/{saved['id']}/test", {}
+    else:
+        url, payload = '/api/projects/1/apis/test', prepared
+    response = client.post(url, json=payload, headers=headers)
+    assert response.status_code == 200, response.json
+    assert response.json['data']['passed'] is True, response.json
+    assert len(transport.sent) == 1
+    assert transport.sent[0].params == {'id': 42}
+    assert str(path) not in response.get_data(as_text=True)
+
+    forbidden = {**prepared, 'pre_script': {'code':
+        'result = ctx.db.query("foreign", "SELECT 1")\nctx.variables.set("order_id", 1)'}}
+    response = client.post(url, json={'request': forbidden} if entry == 'case' else forbidden, headers=headers)
+    assert response.status_code == 200, response.json
+    assert response.json['data']['passed'] is False
+    assert '当前项目没有可用的该数据库连接' in str(response.json)
+    assert len(transport.sent) == 1
+    assert not foreign_path.exists()
 
 
 def test_migration_preserves_data_and_can_repeat(tmp_path):

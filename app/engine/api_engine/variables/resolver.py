@@ -7,8 +7,8 @@
 - 不会就地修改入参，所有递归调用都返回新对象，dataclass 友好。
 - 支持嵌套结构与 JSON 字符串（body 既可能是 dict，也可能是 str）。
 
-复用了 ``app/services/variable_replacer.py`` 的 ``VARIABLE_PATTERN`` 语义，
-但**不**直接 import 那里的私有函数，避免循环依赖。
+这里定义唯一的模板语法，执行前校验、运行时渲染和旧服务入口共同复用。
+变量名按完整名称查找；点和连字符不是表达式或对象属性访问。
 
 作者: yandc
 """
@@ -19,8 +19,8 @@ from copy import deepcopy
 import json
 from typing import Any
 
-# 与 services.variable_replacer 保持一致的 {{var}} 语法
-VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
+# 支持 {{name}} / {{ name }}，以及环境中已有的中文、点和连字符名称。
+VARIABLE_PATTERN = re.compile(r"\{\{\s*([\w.-]+)\s*\}\}")
 
 
 class VariableResolver:
@@ -45,7 +45,7 @@ class VariableResolver:
             key = match.group(1)
             if key in variables:
                 value = variables[key]
-                # 非字符串值转 str；None 转空串与 Postman 行为一致
+                # 文本插值使用 JSON 标量/结构语义，包括 true / false / null。
                 return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
             self.missing_keys.add(key)
             return match.group(0)

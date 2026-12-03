@@ -2,7 +2,7 @@
   <div class="json-editor" :class="{ 'json-editor--plain': plain }">
     <div class="json-code-box">
       <div ref="editorHost" class="json-code-editor"></div>
-      <CodeCopyButton class="json-copy-button" :label="copying ? '复制中…' : '复制 JSON'" :disabled="copying" @click="copyJson" />
+      <CodeCopyButton class="json-copy-button" :label="copying ? '复制中…' : mode === 'raw' ? '复制正文' : '复制 JSON'" :disabled="copying" @click="copyJson" />
     </div>
     <div v-if="error" class="error-message" role="alert">{{ error }}</div>
     <p v-if="copyFeedback" class="json-copy-feedback" :class="{ 'is-error': copyFailed }" role="status" aria-live="polite">{{ copyFeedback }}</p>
@@ -16,13 +16,18 @@ import { drawSelection, EditorView, keymap, placeholder as editorPlaceholder } f
 import { defaultKeymap, history, historyKeymap, indentWithTab, selectAll } from '@codemirror/commands'
 import { codeEditorTheme, jsonEditorExtensions } from '../utils/codeEditorTheme'
 import CodeCopyButton from './CodeCopyButton.vue'
+import { apiCaseValueEqual, cloneApiValue } from '../utils/apiCase'
+import { parseVariableJson, stringifyVariableJson } from '../utils/apiVariables'
+import { variableEditorExtensions } from '../utils/variableEditorExtensions'
 
 const props = defineProps({
   modelValue: { type: [Object, Array, String, Number, Boolean], default: () => ({}) },
   placeholder: { type: String, default: '' },
-  plain: { type: Boolean, default: false }
+  plain: { type: Boolean, default: false },
+  mode: { type: String, default: 'json' },
+  draftState: { type: Object, default: null },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'validity', 'update:draftState'])
 
 const editorHost = ref(null)
 const error = ref('')
@@ -40,8 +45,17 @@ let emittedValue
 let waitingForModelEcho = false
 
 function serialize(value) {
-  try { return JSON.stringify(value, null, 2) ?? '' } catch { return '' }
+  if (props.mode === 'raw') {
+    if (typeof value === 'string') return value
+    try { return JSON.stringify(value, null, 2) ?? '' } catch { return '' }
+  }
+  try { return stringifyVariableJson(value) } catch { return '' }
 }
+
+const parseText = text => props.mode === 'raw' ? text : parseVariableJson(text)
+const rememberDraft = text => emit('update:draftState', { text, mode: props.mode, baseline: cloneApiValue(props.modelValue) })
+const matchesDraft = value => props.draftState?.mode === props.mode &&
+  typeof props.draftState.text === 'string' && apiCaseValueEqual(value, props.draftState.baseline)
 
 function clearInputTimer() {
   clearTimeout(inputTimer)
@@ -59,18 +73,25 @@ function resetCopyFeedback() {
 
 function flushInput() {
   clearInputTimer()
-  if (!editor) return
+  if (!editor) return true
   const text = editor.state.doc.toString()
   try {
-    const parsed = text.trim() ? JSON.parse(text) : {}
+    const parsed = parseText(text)
     error.value = ''
     emittedValue = parsed
     waitingForModelEcho = true
     emit('update:modelValue', parsed)
+    emit('validity', true)
+    emit('update:draftState', null)
+    return true
   } catch (e) {
     error.value = 'JSON 格式错误: ' + e.message
+    emit('validity', false)
+    rememberDraft(text)
+    return false
   }
 }
+defineExpose({ flush: flushInput })
 
 function createState(text) {
   return EditorState.create({
@@ -79,15 +100,19 @@ function createState(text) {
       history(),
       drawSelection(),
       EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ role: 'textbox', 'aria-label': '请求 JSON', 'aria-multiline': 'true', spellcheck: 'false' }),
+      EditorView.contentAttributes.of({ role: 'textbox', 'aria-label': props.mode === 'raw' ? '请求原始正文' : '请求 JSON', 'aria-multiline': 'true', spellcheck: 'false' }),
       placeholder.of(editorPlaceholder(props.placeholder)),
       keymap.of([...editorKeymap, ...historyKeymap, indentWithTab]),
-      jsonEditorExtensions(),
+      props.mode === 'raw' ? [] : jsonEditorExtensions({ highlight: false }),
       codeEditorTheme,
+      variableEditorExtensions({ json: props.mode !== 'raw' }),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return
         resetCopyFeedback()
         clearInputTimer()
+        rememberDraft(update.state.doc.toString())
+        try { parseText(update.state.doc.toString()); emit('validity', true) }
+        catch { emit('validity', false) }
         inputTimer = setTimeout(flushInput, 500)
       }),
       EditorView.domEventHandlers({
@@ -104,7 +129,10 @@ function createState(text) {
 }
 
 onMounted(() => {
-  editor = new EditorView({ parent: editorHost.value, state: createState(serialize(props.modelValue)) })
+  const restoreDraft = matchesDraft(props.modelValue)
+  editor = new EditorView({ parent: editorHost.value, state: createState(restoreDraft ? props.draftState.text : serialize(props.modelValue)) })
+  if (restoreDraft) flushInput()
+  else { emit('validity', true); emit('update:draftState', null) }
 })
 
 watch(() => props.modelValue, value => {
@@ -113,12 +141,25 @@ watch(() => props.modelValue, value => {
     return
   }
   waitingForModelEcho = false
+  if (matchesDraft(value)) return
   clearInputTimer()
   resetCopyFeedback()
   error.value = ''
+  emit('validity', true)
+  emit('update:draftState', null)
   if (!editor) return
   const text = serialize(value)
   if (text !== editor.state.doc.toString()) editor.setState(createState(text))
+})
+
+watch(() => props.mode, () => {
+  clearInputTimer()
+  waitingForModelEcho = false
+  error.value = ''
+  resetCopyFeedback()
+  emit('validity', true)
+  emit('update:draftState', null)
+  editor?.setState(createState(serialize(props.modelValue)))
 })
 
 watch(() => props.placeholder, value => {

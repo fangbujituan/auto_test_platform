@@ -13,6 +13,7 @@ Property 2: Preservation - 在未修复代码上验证基线行为，确保修�
 """
 import sys
 import os
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
@@ -389,6 +390,15 @@ class TestReplaceInRequestSingleVarPreservation:
 
     观察: 在未修复代码上，当只有一个变量时，replace_in_request 正确替换所有位置。
     """
+
+    @pytest.fixture(autouse=True)
+    def empty_global_variables(self):
+        # All entry points now load global variables, including the legacy
+        # no-environment path. Isolate that source as well as the env records.
+        from unittest.mock import patch
+        with patch("app.services.variable_replacer.GlobalVariable") as model:
+            model.query.filter_by.return_value.all.return_value = []
+            yield
 
     @given(
         var_name=var_name_st,

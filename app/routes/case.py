@@ -13,6 +13,7 @@ from app.models.case import TestCase
 from app.schemas.common import MessageResponseSchema
 from app.schemas.case import CaseCreateSchema, CaseUpdateSchema, CaseQuerySchema
 from app.services.api_engine_host import HostError
+from app.services.api_field_descriptions import validate_field_descriptions
 
 case_blp = Blueprint(
     "case", __name__,
@@ -50,6 +51,7 @@ class CasesView(MethodView):
     @require_permission("case:create")
     def post(self, json_data):
         """创建新的测试用例。"""
+        descriptions = validate_field_descriptions(json_data.get('field_descriptions', {}))
         case = TestCase(
             name=json_data.get("name"),
             description=json_data.get("description"),
@@ -59,6 +61,7 @@ class CasesView(MethodView):
             headers=json_data.get("headers"),
             params=json_data.get("params"),
             body=json_data.get("body"),
+            field_descriptions=descriptions,
             expected_status=json_data.get("expected_status", 200),
             expected_response=json_data.get("expected_response"),
             priority=json_data.get("priority", 2),
@@ -88,10 +91,12 @@ class CaseDetailView(MethodView):
 
         if case.api_id is not None:
             return jsonify({"code": 1, "message": "派生接口用例请通过来源接口下的用例编辑入口更新"}), 409
+        if 'field_descriptions' in json_data:
+            json_data['field_descriptions'] = validate_field_descriptions(json_data['field_descriptions'])
 
         for field in ["name", "description", "method", "url", "headers",
                       "params", "body", "expected_status", "expected_response",
-                      "status", "priority"]:
+                      "status", "priority", "field_descriptions"]:
             if field in json_data:
                 setattr(case, field, json_data[field])
 

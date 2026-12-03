@@ -176,6 +176,20 @@ def test_database_query_uses_parameters_and_exposes_rows_to_following_script(tmp
     assert str(path) not in json.dumps(result.to_dict())
 
 
+def test_workflow_script_receives_project_database_policy(tmp_path):
+    path = tmp_path / 'script-query.sqlite'
+    with sqlite3.connect(path) as connection:
+        connection.execute('CREATE TABLE sample (id INTEGER)')
+        connection.execute('INSERT INTO sample VALUES (7)')
+    result, transport = execute([
+        script('prepare', 'result = ctx.db.query("test", "SELECT id FROM sample")\nctx.variables.set("id", result["rows"][0]["id"])\nctx.wait(1)'),
+        http('next'),
+    ], [request(step_id='next', body={'id': '{{id}}'})], context=database_context(path))
+    assert result.gate == 'passed'
+    assert transport.sent[0].body == {'id': 7}
+    assert str(path) not in json.dumps(result.to_dict())
+
+
 def test_database_write_requires_explicit_connection_permission_and_commits_atomically(tmp_path):
     path = tmp_path / 'sample.sqlite'
     with sqlite3.connect(path) as connection: connection.execute('CREATE TABLE sample (id INTEGER UNIQUE)')

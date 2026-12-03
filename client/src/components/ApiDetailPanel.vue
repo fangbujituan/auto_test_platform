@@ -77,18 +77,22 @@
             </div>
           </el-option>
         </el-select>
-        <input
+        <variable-input
           v-else-if="!isAbsoluteUrl"
           v-model="editableApi.base_url"
-          placeholder="基础URL"
+          placeholder="基础 URL 或 {{base_url}}"
+          aria-label="基础 URL"
           class="url-segment base-url"
           spellcheck="false"
+          plain
         />
-        <input
+        <variable-input
           v-model="editableApi.path"
-          placeholder="/接口路径"
+          placeholder="/接口路径或 {{base_url}}/path"
+          aria-label="接口路径"
           class="url-segment path-url"
           spellcheck="false"
+          plain
         />
       </div>
       <button type="button" class="glass-send-btn" :class="{ 'is-loading': testing }" @click="$emit('send')" :disabled="testing || (isNew && saving)" :aria-busy="testing">
@@ -96,10 +100,10 @@
           <span>{{ testing ? '发送中…' : '发送' }}</span>
         </span>
       </button>
-      <el-button v-if="!isCase && isNew" class="api-save-interface-btn" size="large" @click="$emit('save')" :loading="saving" :disabled="saving">
+      <el-button v-if="!isCase && isNew" class="api-save-interface-btn" size="large" @click="$emit('save')" :disabled="saving">
         保存接口
       </el-button>
-      <el-button v-if="!isCase && !isNew" class="api-save-btn" size="large" @click="$emit('save-as-case')" :loading="saving" :disabled="saving">
+      <el-button v-if="!isCase && !isNew" class="api-save-btn" size="large" @click="$emit('save-as-case')" :disabled="saving">
         <span class="api-save-inner">
           <span>保存为用例</span>
         </span>
@@ -161,14 +165,16 @@
       </div>
     </div>
 
+    <p class="api-variable-hint" v-pre>URL、Params、Headers 和 Body 均可使用 <code>{{变量名}}</code> 引用环境变量；前置脚本通过 <code>ctx.variables.set("user_id", value)</code> 设置的变量也可直接引用。</p>
+
     <!-- 请求参数 -->
     <div class="api-params-section" :style="{ flexBasis: effectiveRequestHeight + 'px', flexGrow: 0, flexShrink: 0 }">
       <el-tabs v-model="activeRequestTab" class="request-tabs">
         <el-tab-pane label="Params" name="params">
-          <key-value-editor ref="paramsEditorRef" v-model="editableApi.params" plain />
+          <key-value-editor ref="paramsEditorRef" v-model="editableApi.params" :descriptions="editableApi.field_descriptions?.params || {}" @update:descriptions="setFieldDescriptions('params', $event)" plain />
         </el-tab-pane>
         <el-tab-pane label="Headers" name="headers">
-          <key-value-editor ref="headersEditorRef" v-model="editableApi.headers" plain />
+          <key-value-editor ref="headersEditorRef" v-model="editableApi.headers" :descriptions="editableApi.field_descriptions?.headers || {}" @update:descriptions="setFieldDescriptions('headers', $event)" plain />
         </el-tab-pane>
         <el-tab-pane label="Body" name="body">
           <div class="body-type-selector">
@@ -178,11 +184,14 @@
               <el-radio label="raw">Raw</el-radio>
             </el-radio-group>
           </div>
-          <key-value-editor v-if="editableApi.body_type === 'form'" ref="bodyFormEditorRef" v-model="editableApi.body" plain />
-          <json-editor v-else v-model="editableApi.body" placeholder='{"key": "value"}' plain />
+          <p v-if="editableApi.body_type === 'json'" class="body-variable-hint" v-text="JSON_VARIABLE_HINT"></p>
+          <key-value-editor v-if="editableApi.body_type === 'form'" ref="bodyFormEditorRef" v-model="editableApi.body" :descriptions="editableApi.field_descriptions?.body || {}" @update:descriptions="setFieldDescriptions('body', $event)" plain />
+          <json-editor v-else ref="bodyEditorRef" v-model="editableApi.body" :mode="editableApi.body_type === 'raw' ? 'raw' : 'json'"
+            :draft-state="editableApi._bodyDraftState" :placeholder="editableApi.body_type === 'raw' ? '输入原始正文，支持 {{变量名}}' : bodyJsonPlaceholder"
+            @validity="setBodyValidity" @update:draft-state="setBodyDraftState" plain />
         </el-tab-pane>
         <el-tab-pane label="前置脚本" name="pre-script">
-          <api-script-editor :model-value="editableApi.pre_script || {}" phase="pre" @update:model-value="editableApi.pre_script = $event" />
+          <api-script-editor :model-value="editableApi.pre_script || {}" :project-id="projectId" phase="pre" @update:model-value="editableApi.pre_script = $event" />
         </el-tab-pane>
         <el-tab-pane label="后置脚本" name="post-script">
           <api-script-editor :model-value="editableApi.post_script || {}" phase="post" @update:model-value="editableApi.post_script = $event" />
@@ -296,6 +305,8 @@ import ApiScriptResults from './ApiScriptResults.vue'
 import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { FolderOpened, Clock, RefreshRight, ArrowRight, DocumentChecked } from '@element-plus/icons-vue'
 import KeyValueEditor from './KeyValueEditor.vue'
+import VariableInput from './VariableInput.vue'
+import { JSON_VARIABLE_HINT } from '../utils/apiVariables'
 import JsonEditor from './JsonEditor.vue'
 import ApiScriptEditor from './ApiScriptEditor.vue'
 import ApiAssertionsEditor from './ApiAssertionsEditor.vue'
@@ -316,6 +327,7 @@ const ResponseBodyViewer = defineAsyncComponent(() => import('./ResponseBodyView
 //   - 刷新页面 → 全部回到默认
 
 const props = defineProps({
+  projectId: { type: [Number, String], default: null },
   editableApi: { type: Object, required: true },
   responseData: { type: Object, required: true },
   testing: { type: Boolean, default: false },
@@ -330,6 +342,10 @@ const props = defineProps({
 })
 
 defineEmits(['send', 'save', 'save-as-case', 'update:folderId'])
+
+const setFieldDescriptions = (group, descriptions) => {
+  props.editableApi.field_descriptions = { ...props.editableApi.field_descriptions, [group]: descriptions }
+}
 
 const formatCheckValue = value => value === undefined ? '—' : JSON.stringify(value, null, 2)
 const assertionSummary = computed(() => {
@@ -427,6 +443,19 @@ const descExpanded = ref(false)
 const paramsEditorRef = ref(null)
 const headersEditorRef = ref(null)
 const bodyFormEditorRef = ref(null)
+const bodyEditorRef = ref(null)
+const bodyJsonPlaceholder = '{"id": "{{user_id}}"}'
+const setBodyValidity = valid => {
+  if (valid) delete props.editableApi._requestBodyValid
+  else props.editableApi._requestBodyValid = false
+}
+const setBodyDraftState = state => {
+  if (state) props.editableApi._bodyDraftState = state
+  else delete props.editableApi._bodyDraftState
+}
+watch(() => props.editableApi.body_type, type => {
+  if (type === 'form') { setBodyValidity(true); setBodyDraftState(null) }
+})
 
 // 用户切换 tab 时同步到模块级映射，下次该接口被重新打开时取得到
 watch(activeRequestTab, (val) => setRequestTab(apiKey.value, val))
@@ -434,7 +463,9 @@ watch(activeResponseTab, (val) => setResponseTab(apiKey.value, val))
 
 // ── 可拖拽分割 ──
 const requestHeight = ref(280)
-const effectiveRequestHeight = computed(() => ['pre-script', 'post-script'].includes(activeRequestTab.value) ? Math.max(requestHeight.value, 420) : requestHeight.value)
+const effectiveRequestHeight = computed(() => activeRequestTab.value === 'pre-script'
+  ? Math.max(requestHeight.value, 560)
+  : activeRequestTab.value === 'post-script' ? Math.max(requestHeight.value, 420) : requestHeight.value)
 const MIN_REQUEST_HEIGHT = 120
 const MIN_RESPONSE_HEIGHT = 120
 let startY = 0
@@ -546,7 +577,8 @@ const resetEditors = () => {
   if (bodyFormEditorRef.value) bodyFormEditorRef.value.resetInitialization()
 }
 
-defineExpose({ resetEditors })
+const flushEditors = () => props.editableApi.body_type === 'form' || bodyEditorRef.value?.flush?.() !== false
+defineExpose({ resetEditors, flushEditors })
 </script>
 
 <style scoped>
@@ -561,6 +593,8 @@ defineExpose({ resetEditors })
   font-weight: 400;
   line-height: 22px;
 }
+.api-variable-hint, .body-variable-hint { flex-shrink: 0; margin: 4px 0 10px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
+.api-variable-hint code { color: var(--el-text-color-regular); }
 
 .api-request-bar {
   display: flex;
@@ -710,7 +744,8 @@ defineExpose({ resetEditors })
   font-size: 13px;
   color: var(--el-text-color-primary);
   padding: 0 10px;
-  font-family: var(--api-font-mono, 'SFMono-Regular', Menlo, Consolas, monospace);
+  font-family: var(--el-font-family, system-ui, sans-serif);
+  letter-spacing: 0;
 }
 
 .url-segment::placeholder {

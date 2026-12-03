@@ -20,12 +20,13 @@
             <el-tab-pane label="Headers" name="headers"><p class="field-hint" v-pre>请求头以 JSON 对象填写，如 { "Authorization": "Bearer {{token}}" }。</p><el-input v-model="texts.headers" type="textarea" :rows="7" class="code-input" aria-label="请求头 JSON" spellcheck="false" /></el-tab-pane>
             <el-tab-pane label="Body" name="body">
               <div class="body-options"><el-checkbox v-model="request.body_provided">发送请求体</el-checkbox><el-radio-group v-model="request.body_type" :disabled="!request.body_provided" aria-label="请求体格式"><el-radio-button value="json">JSON</el-radio-button><el-radio-button value="form">Form</el-radio-button><el-radio-button value="raw">Raw</el-radio-button></el-radio-group></div>
-              <el-input v-if="request.body_provided" v-model="texts.body" type="textarea" :rows="8" class="code-input" :placeholder="request.body_type === 'raw' ? '输入原始请求体' : '输入 JSON 请求体'" aria-label="请求体" spellcheck="false" />
-              <p class="field-hint">{{ request.body_provided ? request.body_type === 'raw' ? '按原始文本发送。' : request.body_type === 'form' ? '填写 JSON 键值对象，以表单形式发送。' : '填写有效 JSON，支持对象、数组、字符串、数字及 null。' : '当前请求不发送请求体。' }}</p>
+              <el-input v-if="request.body_provided" v-model="texts.body" type="textarea" :rows="8" class="code-input" :placeholder="request.body_type === 'raw' ? '输入原始请求体' : '{&quot;id&quot;: {{user_id}}}'" aria-label="请求体" spellcheck="false" />
+              <p class="field-hint">{{ request.body_provided ? request.body_type === 'raw' ? '按原始文本发送。' : request.body_type === 'form' ? '填写 JSON 键值对象，以表单形式发送。' : '填写 JSON 模板，支持对象、数组、字符串、数字及 null。' : '当前请求不发送请求体。' }}</p>
+              <p v-if="request.body_provided && request.body_type !== 'raw'" class="field-hint">{{ JSON_VARIABLE_HINT }}</p>
             </el-tab-pane>
             <el-tab-pane :label="`断言 (${request.assertions.length})`" name="assertions" lazy><api-assertions-editor :key="draftKey" v-model="request.assertions" @validity="assertionsValid = $event" /></el-tab-pane>
             <el-tab-pane label="变量提取" name="extracts"><p class="field-hint">从响应提取变量，供后续步骤使用。JSON 数组示例：</p><code class="example-code">[{ "name": "token", "type": "json_path", "expression": "$.data.token" }]</code><el-input v-model="texts.extracts" type="textarea" :rows="6" class="code-input" aria-label="变量提取 JSON" spellcheck="false" /></el-tab-pane>
-            <el-tab-pane label="前置脚本" name="pre" lazy><api-script-editor :key="draftKey" v-model="request.pre_script" phase="pre" /></el-tab-pane>
+            <el-tab-pane label="前置脚本" name="pre" lazy><api-script-editor :key="draftKey" v-model="request.pre_script" phase="pre" :database-connections="databaseConnections" /></el-tab-pane>
             <el-tab-pane label="后置脚本" name="post" lazy><api-script-editor :key="draftKey" v-model="request.post_script" phase="post" /></el-tab-pane>
           </el-tabs>
           <el-form-item label="请求超时（秒）" class="timeout-field"><el-input-number v-model="request.timeout" :min="0.001" :step="1" controls-position="right" aria-label="请求超时秒数" /></el-form-item>
@@ -65,7 +66,7 @@ ctx.assert_equal(value, "expected", "检查名称")</pre></details>
           <el-alert v-if="!databaseConnections.length" title="暂无可用数据库连接，请先由管理员配置服务器数据库连接。" type="info" :closable="false" show-icon class="database-notice" />
           <el-form-item label="数据库连接" required><el-select v-model="draft.config.connection_id" placeholder="选择服务器已配置的连接" aria-label="数据库连接" :disabled="!databaseConnections.length"><el-option v-for="connection in databaseConnections" :key="connection.id" :value="connection.id" :label="connection.name || String(connection.id)" :disabled="connection.enabled === false" /></el-select></el-form-item>
           <el-form-item label="SQL" required><el-input v-model="draft.config.sql" type="textarea" :rows="6" class="code-input" aria-label="SQL" spellcheck="false" placeholder="SELECT id, status FROM orders WHERE id = :order_id" /></el-form-item>
-          <el-form-item label="SQL 参数（JSON 对象）"><el-input v-model="texts.sqlParams" type="textarea" :rows="3" class="code-input" aria-label="SQL 参数" placeholder='{"order_id": "{{order_id}}"}' /></el-form-item>
+          <el-form-item label="SQL 参数（JSON 对象）"><el-input v-model="texts.sqlParams" type="textarea" :rows="3" class="code-input" aria-label="SQL 参数" placeholder='{"order_id": {{order_id}}}' /></el-form-item>
           <el-form-item label="结果变量" required><el-input v-model="draft.config.output_variable" placeholder="query_result" aria-label="数据库结果变量" /></el-form-item>
         </template>
       </el-form>
@@ -77,6 +78,7 @@ ctx.assert_equal(value, "expected", "检查名称")</pre></details>
 import { computed, reactive, ref, watch } from 'vue'
 import ApiAssertionsEditor from '../ApiAssertionsEditor.vue'
 import ApiScriptEditor from '../ApiScriptEditor.vue'
+import { JSON_VARIABLE_HINT } from '../../utils/apiVariables'
 import { AUTOMATION_STEP_LABELS, CONDITION_OPERATORS, HTTP_METHODS, createStepDraft, formatStepJson, parseAutomationCurl, parseForeachItems, parseStepJson, parseStepNumber, validateStepDraft } from '../../utils/automationStepForm'
 const props = defineProps({ visible: Boolean, step: { type: Object, default: null }, kind: { type: String, default: 'http' }, saving: Boolean, databaseConnections: { type: Array, default: () => [] } })
 const emit = defineEmits(['update:visible', 'save'])

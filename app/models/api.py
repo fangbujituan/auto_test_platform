@@ -28,6 +28,7 @@ class Api(BaseModel):
     params = db.Column(db.JSON, comment="查询参数")
     body = db.Column(db.JSON, comment="请求体")
     body_type = db.Column(db.String(20), default="json", comment="请求体类型: json, form, raw")
+    field_descriptions = db.Column(db.JSON, nullable=True, comment="字段说明元数据，与 HTTP 请求值分离")
     
     # 响应信息
     response_example = db.Column(db.JSON, comment="响应示例")
@@ -72,6 +73,7 @@ class Api(BaseModel):
             "params": self.params or {},
             "body": self.body,
             "body_type": self.body_type,
+            "field_descriptions": self.field_descriptions or {},
             "response_example": self.response_example,
             "module": self.module,
             "service": self.service,

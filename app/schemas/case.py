@@ -6,6 +6,7 @@ class CaseCreateSchema(Schema):
     """创建 API 测试用例请求"""
     name = fields.String(required=True, metadata={"description": "用例名称"})
     description = fields.String(metadata={"description": "用例描述"})
+    field_descriptions = fields.Dict(metadata={"description": "独立字段说明元数据：params / headers / body"})
     project_id = fields.Integer(required=True, metadata={"description": "项目ID"})
     method = fields.String(load_default="GET", metadata={"description": "HTTP方法"})
     url = fields.String(required=True, metadata={"description": "请求URL"})
@@ -21,6 +22,7 @@ class CaseUpdateSchema(Schema):
     """更新 API 测试用例请求"""
     name = fields.String(metadata={"description": "用例名称"})
     description = fields.String(metadata={"description": "用例描述"})
+    field_descriptions = fields.Dict(metadata={"description": "字段说明元数据，传空对象清空"})
     method = fields.String(metadata={"description": "HTTP方法"})
     url = fields.String(metadata={"description": "请求URL"})
     headers = fields.Dict(metadata={"description": "请求头"})
