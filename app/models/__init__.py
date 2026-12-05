@@ -2,6 +2,7 @@
 from app.models.case import TestCase
 from app.models.result import TestResult
 from app.models.project import Project
+from app.models.project_settings import ProjectSettings
 from app.models.user import User
 from app.models.auth import UserIdentity, AuthSession, AuthLoginAttempt, AuthLoginThrottle, AuthPolicy
 from app.models.role import Role, Permission
@@ -37,7 +38,7 @@ from app.models.file_asset import FileAsset, FileReference
 
 __all__ = [
     "UserIdentity", "AuthSession", "AuthLoginAttempt", "AuthLoginThrottle", "AuthPolicy",
-    "TestCase", "TestResult", "Project", "User", "Role", "Permission",
+    "TestCase", "TestResult", "Project", "ProjectSettings", "User", "Role", "Permission",
     "ProjectMember", "Api", "ApiFolder", "Module", "TestCaseManagement",
     "TestCaseApiBinding", "Bug", "BugActivity", "BugComment", "BugCreateRequest", "BugPersonalMark", "BugView",
     "Sprint", "Requirement", "RequirementStatus",

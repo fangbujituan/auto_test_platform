@@ -9,7 +9,7 @@ export function apiFieldDescriptions(value = {}) {
 
 const requestDefaults = {
   method: 'GET', base_url: '', path: '', headers: {}, params: {}, body: {},
-  body_type: 'json', prefix_url_id: null, extracts: [], timeout: 30,
+  body_type: 'json', prefix_url_id: null, extracts: [], timeout: null,
   assertions: [], pre_script: {}, post_script: {},
 }
 

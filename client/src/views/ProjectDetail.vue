@@ -559,6 +559,7 @@ import ApiDetailPanel from '../components/ApiDetailPanel.vue'
 import EnvVariablePanel from '../components/EnvVariablePanel.vue'
 import EnvironmentManager from '../components/EnvironmentManager.vue'
 import { getEnvironments, getPrefixUrls } from '../api/envVariable'
+import { getProjectContext } from '../api/project'
 
 const route = useRoute()
 const router = useRouter()
@@ -888,18 +889,47 @@ const envPanelVisible = ref(false)
 const envManagerVisible = ref(false)
 const environmentList = ref([])
 const currentEnvId = ref(null)
+const environmentReady = ref(false)
+let environmentSelectionVersion = 0
+
+async function loadProjectEnvironment() {
+  const requestedProject = projectId.value
+  const selectionVersion = environmentSelectionVersion
+  try {
+    const [environments, configuration] = await Promise.all([
+      getEnvironments(requestedProject), getProjectContext(requestedProject),
+    ])
+    if (disposed || requestedProject !== projectId.value) return
+    environmentList.value = environments.data || []
+    if (selectionVersion === environmentSelectionVersion) {
+      const defaultId = configuration.data?.default_environment_id
+      currentEnvId.value = environmentList.value.some(env => env.id === defaultId) ? defaultId : null
+      environmentReady.value = true
+      await loadCurrentEnvPrefixUrls()
+    }
+  } catch (error) {
+    if (!disposed && requestedProject === projectId.value) {
+      ElMessage.error('项目执行配置加载失败，请刷新页面后重试')
+    }
+  }
+}
 
 async function loadEnvironmentList() {
   try {
     const res = await getEnvironments(projectId.value)
     environmentList.value = res.data || []
+    if (currentEnvId.value != null && !environmentList.value.some(env => env.id === currentEnvId.value)) {
+      handleSwitchEnv(null)
+    }
   } catch (e) {
     console.error('加载环境列表失败:', e)
   }
 }
 
 function handleSwitchEnv(envId) {
-  currentEnvId.value = envId
+  environmentSelectionVersion += 1
+  environmentReady.value = true
+  currentEnvId.value = envId || null
   loadCurrentEnvPrefixUrls()
 }
 
@@ -930,7 +960,7 @@ const handleBeforeUnload = (e) => {
 onMounted(() => {
   loadTree()
   loadCategories()
-  loadEnvironmentList()
+  loadProjectEnvironment()
   
   // 添加 Ctrl+S 快捷键保存
   window.addEventListener('keydown', handleKeyDown)
@@ -1615,6 +1645,11 @@ const deleteCurrentApi = () => {
 }
 
 const validateExecutionEditor = tab => {
+  if (!environmentReady.value) {
+    ElMessage.warning('请等待项目执行配置加载完成；加载失败时请刷新重试')
+    return false
+  }
+
   // Clicks and shortcuts share this gate; never submit a stale valid Body while
   // the editor contains a pending or invalid draft.
   if (tab?.id === activeTabId.value) detailPanelRef.value?.flushEditors?.()
@@ -1638,7 +1673,7 @@ const validateExecutionEditor = tab => {
 }
 
 const sendTabRequest = (tab, editableApi = tab.editableApi, environmentId = currentEnvId.value) => {
-  const environment_id = environmentId || undefined
+  const environment_id = environmentId ?? null
   const options = { includeRequestSnapshot: true }
   if (tab.isNew) {
     return testApiDraft(projectId.value, { ...apiCaseRequest(editableApi), environment_id },

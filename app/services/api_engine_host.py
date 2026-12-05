@@ -29,6 +29,8 @@ from app.models.api_engine_run import (
 ACTIVE = ("queued", "running", "cancelling")
 OWNED = ("running", "cancelling")
 TERMINAL = ("finished", "cancelled", "timed_out", "interrupted")
+# Omission inherits the project default; explicit JSON null selects no environment.
+DEFAULT_ENVIRONMENT = object()
 
 
 class HostError(RuntimeError):
@@ -128,7 +130,39 @@ def _secret_values(value):
     return values
 
 
-def prepare(payload, project_id, environment_id=None, *, draft_request=False):
+def resolve_environment(project_id, environment_id=DEFAULT_ENVIRONMENT, *, settings=None):
+    """Resolve and authorize environment selection before any variables are loaded."""
+    from app.models.env_variable import Environment
+    if environment_id is DEFAULT_ENVIRONMENT:
+        if settings is None:
+            from app.services.project_settings import get_project_settings
+            settings = get_project_settings(project_id)
+        environment_id = settings["default_environment_id"]
+    if environment_id is not None:
+        if isinstance(environment_id, bool) or not isinstance(environment_id, int) or environment_id <= 0:
+            raise HostError("invalid_environment", "environment_id 必须为正整数", 422)
+        env = db.session.get(Environment, environment_id)
+        if env is None or env.project_id != project_id:
+            raise HostError("forbidden_environment", "环境不属于当前项目", 403)
+    return environment_id
+
+
+def request_with_project_defaults(project_id, values, *, api=None, settings=None):
+    """Apply defaults before legacy loaders materialize their own fallback values.
+
+    An explicit request timeout wins, followed by the saved API timeout. Null
+    deliberately restores project inheritance rather than the stored API value.
+    """
+    from app.services.project_settings import get_project_settings
+    settings = settings if settings is not None else get_project_settings(project_id)
+    result = dict(values or {})
+    timeout = result.get("timeout") if "timeout" in result else getattr(api, "timeout", None)
+    result["timeout"] = settings["request_timeout"] if timeout is None else timeout
+    result.setdefault("allow_redirects", settings["follow_redirects"])
+    return result
+
+
+def prepare(payload, project_id, environment_id=DEFAULT_ENVIRONMENT, *, draft_request=False):
     """Resolve project config once, then freeze it in encrypted run input."""
     from app.models.project import Project
     from app.models.api import Api
@@ -142,12 +176,9 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
         raise HostError("spec_too_large", "执行规格超过宿主限制", 413)
     if db.session.get(Project, project_id) is None:
         raise HostError("project_not_found", "项目不存在", 404)
-    if environment_id is not None:
-        if isinstance(environment_id, bool) or not isinstance(environment_id, int) or environment_id <= 0:
-            raise HostError("invalid_environment", "environment_id 必须为正整数", 422)
-        env = db.session.get(Environment, environment_id)
-        if env is None or env.project_id != project_id:
-            raise HostError("forbidden_environment", "环境不属于当前项目", 403)
+    from app.services.project_settings import get_project_settings
+    settings = get_project_settings(project_id)
+    environment_id = resolve_environment(project_id, environment_id, settings=settings)
     variables = {row.name: row.value for row in GlobalVariable.query.filter_by(project_id=project_id).all()}
     variables.update({row.name: row.value for row in EnvironmentVariable.query.filter_by(
         project_id=project_id, environment_id=environment_id).all()})
@@ -167,6 +198,8 @@ def prepare(payload, project_id, environment_id=None, *, draft_request=False):
     for item in spec.get("requests", []):
         if not isinstance(item, dict):
             continue  # Contract validation produces the precise path.
+        item.setdefault("timeout", settings["request_timeout"])
+        item.setdefault("allow_redirects", settings["follow_redirects"])
         for rules, versions in ((item.get("assertions", []), assertion_versions),
                                 (item.get("extracts", []), extractor_versions),
                                 ((item.get("poll") or {}).get("conditions", []) if isinstance(item.get("poll") or {}, dict) else [], assertion_versions)):
@@ -275,7 +308,7 @@ def context_for(envelope, run_id=None):
     return context
 
 
-def inspect_spec(payload, project_id, environment_id=None, *, preview=False, include_targets=False):
+def inspect_spec(payload, project_id, environment_id=DEFAULT_ENVIRONMENT, *, preview=False, include_targets=False):
     envelope = prepare(payload, project_id, environment_id)
     if len(_canonical(envelope)) > int(current_app.config.get("API_ENGINE_MAX_INPUT_BYTES", 4_000_000)):
         raise HostError("spec_too_large", "有效执行配置超过宿主限制", 413)
@@ -318,7 +351,7 @@ def capabilities():
             "operations": ["validate", "preview", "run", "submit", "status", "cancel", "result"]}}
 
 
-def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=None,
+def submit(payload, *, project_id, actor_key, idempotency_key, environment_id=DEFAULT_ENVIRONMENT,
            source=None, task_id=None, trigger_source="manual", _inline_claim=False):
     automation = task_id is not None and (source or {}).get("type") == "automation"
     if not current_app.config.get("API_ENGINE_V2_ENABLED", False) and not (automation and automation_enabled()):
@@ -919,11 +952,16 @@ def payload_for_apis(api_ids, project_id, *, mode="verify", overrides=None, **op
     from app.engine.api_engine.loaders.api_model_loader import ApiModelLoader
     if not isinstance(api_ids, list) or not api_ids or len(api_ids) > 1000:
         raise HostError("invalid_ids", "api_ids 必须包含 1～1000 个 ID")
+    from app.models.api import Api
+    from app.services.project_settings import get_project_settings
     loader = ApiModelLoader()
+    settings = get_project_settings(project_id)
     requests = []
     for index, api_id in enumerate(api_ids):
-        item = loader.load_request(api_id=api_id, project_id=project_id,
-                                   overrides=(overrides or {}).get(str(api_id), (overrides or {}).get(api_id, {}))).to_dict()
+        values = (overrides or {}).get(str(api_id), (overrides or {}).get(api_id, {}))
+        api = Api.query.filter_by(id=api_id, project_id=project_id).first()
+        values = request_with_project_defaults(project_id, values, api=api, settings=settings)
+        item = loader.load_request(api_id=api_id, project_id=project_id, overrides=values).to_dict()
         item["step_id"] = f"api-{api_id}-{index}"
         requests.append(item)
     return {"schema_version": "2.0", "name": options.get("name") or "api-sequence",

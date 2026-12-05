@@ -20,7 +20,7 @@ describe('API case request and response snapshots', () => {
     expect(apiCasePayload(tab, '空响应', true)).toMatchObject({ save_response: true, response: null })
     tab.responseData.responseSnapshot = { status_code: 200, body: false }
     expect(apiCasePayload(tab, '不保存响应', false)).toMatchObject({ save_response: false, response: null })
-    expect(apiCaseRequest().timeout).toBe(30)
+    expect(apiCaseRequest().timeout).toBeNull()
   })
 
   it('snapshots field descriptions separately without sending them as HTTP data', () => {

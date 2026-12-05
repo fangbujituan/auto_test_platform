@@ -27,6 +27,10 @@
         <el-icon><Warning /></el-icon>
         <span>Bug管理</span>
       </el-menu-item>
+      <el-menu-item v-if="settingsVisible" index="settings" class="project-settings-entry">
+        <el-icon><Setting /></el-icon>
+        <span>项目设置</span>
+      </el-menu-item>
     </el-menu>
 
     <!-- 收起/展开切换按钮 -->
@@ -45,11 +49,13 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { getProjectContext } from '../api/project'
+import { canManageProjectSettings } from '../utils/projectAccess'
 import {
-  Connection, VideoPlay, Document, Warning, Tickets, Fold, Expand
+  Connection, VideoPlay, Document, Warning, Tickets, Fold, Expand, Setting
 } from '@element-plus/icons-vue'
 
 const props = defineProps({
@@ -61,16 +67,31 @@ const props = defineProps({
 const emit = defineEmits(['stay'])
 const router = useRouter()
 const route = useRoute()
+const settingsVisible = ref(false)
+let accessRequest = 0
+
+watch(() => props.projectId, async projectId => {
+  const request = ++accessRequest
+  settingsVisible.value = false
+  try {
+    const { data } = await getProjectContext(projectId)
+    if (request === accessRequest) settingsVisible.value = canManageProjectSettings(data)
+  } catch {
+    // A missing or failed permission check must keep the entry hidden.
+  }
+}, { immediate: true })
 
 const routeMap = {
   requirement: 'RequirementManagement',
   api: 'ProjectDetail',
   automation: 'AutomationManagement',
   case: 'TestCaseManagement',
-  bug: 'BugManagementNew'
+  bug: 'BugManagementNew',
+  settings: 'ProjectSettings'
 }
 
 const handleModuleChange = (index) => {
+  if (index === 'settings' && !settingsVisible.value) return
   const routeName = routeMap[index]
   if (index === props.activeModule && route.name === routeName) {
     emit('stay')
@@ -111,6 +132,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  accessRequest += 1
   window.removeEventListener('resize', checkNarrow)
 })
 </script>
@@ -135,6 +157,11 @@ onBeforeUnmount(() => {
   border: none;
   flex: 1;
   width: 100%;
+}
+
+.project-settings-entry {
+  margin-top: 16px;
+  border-top: 1px solid var(--el-border-color-light);
 }
 
 /* 折叠态：覆盖 el-menu 默认 64px，收窄到 44px 并让图标居中 */

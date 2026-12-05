@@ -8,11 +8,13 @@ const mocks = vi.hoisted(() => ({
     'getApiCase', 'createApiCase', 'updateApiCase', 'deleteApiCase', 'testApiCase', 'testApiDraft'].map(key => [key, vi.fn()])),
   folders: Object.fromEntries(['getFolderTree', 'createFolder', 'updateFolder', 'reorderFolders', 'moveTreeNode', 'deleteFolder', 'initProjectFolders'].map(key => [key, vi.fn()])),
   message: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+  projectContext: vi.fn(), settings: vi.fn(), environments: vi.fn(), prefixes: vi.fn(),
   confirm: vi.fn(), setCurrentKey: vi.fn(), expand: vi.fn(), resetEditors: vi.fn(), flushEditors: vi.fn(),
 }))
 vi.mock('../api/api', () => mocks.api)
 vi.mock('../api/folder', () => mocks.folders)
-vi.mock('../api/envVariable', () => ({ getEnvironments: async () => ({ data: [] }), getPrefixUrls: async () => ({ data: [] }) }))
+vi.mock('../api/envVariable', () => ({ getEnvironments: mocks.environments, getPrefixUrls: mocks.prefixes }))
+vi.mock('../api/project', () => ({ getProjectContext: mocks.projectContext, getProjectSettings: mocks.settings }))
 vi.mock('element-plus', () => ({ ElMessage: mocks.message, ElMessageBox: { confirm: mocks.confirm } }))
 vi.mock('../components/MainLayout.vue', async () => {
   const { h } = await import('vue')
@@ -112,6 +114,10 @@ beforeEach(() => {
   Object.values(mocks.message).forEach(mock => mock.mockReset())
   mocks.confirm.mockReset().mockResolvedValue(true)
   mocks.setCurrentKey.mockReset(); mocks.expand.mockReset(); mocks.resetEditors.mockReset(); mocks.flushEditors.mockReset()
+  mocks.settings.mockReset().mockRejectedValue(new Error('Owner-only settings must not be read by the API workspace'))
+  mocks.projectContext.mockReset().mockResolvedValue({ data: { can_manage_settings: false, default_environment_id: null } })
+  mocks.environments.mockReset().mockResolvedValue({ data: [] })
+  mocks.prefixes.mockReset().mockResolvedValue({ data: [] })
   resetTree()
   mocks.folders.getFolderTree.mockImplementation(async () => ({ data: structuredClone(tree) }))
   mocks.api.getApiCase.mockImplementation(async (_project, _api, id) => ({ data: { ...savedCase(id), id } }))
@@ -1164,11 +1170,11 @@ describe('saving API request variants as independent cases', () => {
     const page = await mountPage()
     await page.click('[data-node="api_case_1"]')
     await page.click('[data-send]')
-    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, { request: {}, environment_id: undefined }, { includeRequestSnapshot: true })
+    expect(mocks.api.testApiCase).toHaveBeenCalledWith(1, 1, 1, { request: {}, environment_id: null }, { includeRequestSnapshot: true })
     expect(mocks.message.info).not.toHaveBeenCalled()
     page.state().activeTab.editableApi.params = { page: 2 }
     await page.click('[data-send]')
-    expect(mocks.api.testApiCase.mock.calls[1][3]).toEqual({ request: { params: { page: 2 } }, environment_id: undefined })
+    expect(mocks.api.testApiCase.mock.calls[1][3]).toEqual({ request: { params: { page: 2 } }, environment_id: null })
     expect(mocks.api.testApi).not.toHaveBeenCalled()
   })
 
@@ -1511,5 +1517,44 @@ describe('persistent directory, API and API-case drag and drop', () => {
     await settle()
     expect(mocks.message.success).not.toHaveBeenCalled()
     expect(mocks.message.error).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('project execution environment defaults', () => {
+  it('loads member-readable context without owner settings and keeps explicit no-environment selection', async () => {
+    mocks.projectContext.mockResolvedValue({ data: { can_manage_settings: false, default_environment_id: 7 } })
+    mocks.environments.mockResolvedValue({ data: [{ id: 7, name: '测试环境' }] })
+    const page = await mountPage()
+    expect(mocks.projectContext).toHaveBeenCalledWith(1)
+    expect(mocks.settings).not.toHaveBeenCalled()
+    expect(page.state().currentEnvId).toBe(7)
+    expect(mocks.prefixes).toHaveBeenCalledWith(1, 7)
+    await page.click('[data-node="api_1"]')
+    await page.click('[data-send]')
+    expect(mocks.api.testApi.mock.calls[0][2].environment_id).toBe(7)
+    page.state().handleSwitchEnv(null)
+    await page.click('[data-send]')
+    expect(mocks.api.testApi.mock.calls[1][2].environment_id).toBeNull()
+  })
+
+  it('does not overwrite an explicit environment choice with a delayed default', async () => {
+    const pending = deferred()
+    mocks.projectContext.mockReturnValue(pending.promise)
+    mocks.environments.mockResolvedValue({ data: [{ id: 7, name: '测试环境' }] })
+    const page = await mountPage()
+    page.state().handleSwitchEnv(null)
+    pending.resolve({ data: { can_manage_settings: false, default_environment_id: 7 } })
+    await settle()
+    expect(page.state().currentEnvId).toBeNull()
+  })
+
+  it('does not silently send when the project execution configuration failed to load', async () => {
+    mocks.projectContext.mockRejectedValue(new Error('configuration unavailable'))
+    const page = await mountPage()
+    await page.click('[data-node="api_1"]')
+    await page.click('[data-send]')
+    expect(mocks.api.testApi).not.toHaveBeenCalled()
+    expect(mocks.message.error).toHaveBeenCalledWith('项目执行配置加载失败，请刷新页面后重试')
   })
 })

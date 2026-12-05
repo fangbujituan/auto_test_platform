@@ -1,7 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Login from '../views/Login.vue'
 import ProjectList from '../views/ProjectList.vue'
-import ProjectMembers from '../views/ProjectMembers.vue'
 import SystemInit from '../views/SystemInit.vue'
 import ProjectDetail from '../views/ProjectDetail.vue'
 import TestCaseManagement from '../views/TestCaseManagement.vue'
@@ -14,6 +13,7 @@ import Settings from '../views/Settings.vue'
 import { initializeAuth } from '../api/auth'
 import { setUnauthorizedHandler } from '../stores/auth'
 import { safeReturnPath } from '../utils/auth'
+import { projectSettingsGuard } from '../utils/projectAccess'
 
 const routes = [
   {
@@ -50,9 +50,15 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/projects/:projectId/settings',
+    name: 'ProjectSettings',
+    component: () => import('../views/ProjectSettings.vue'),
+    meta: { requiresAuth: true, requiresProjectOwner: true, title: '项目设置' }
+  },
+  {
     path: '/projects/:projectId/members',
     name: 'ProjectMembers',
-    component: ProjectMembers,
+    redirect: to => ({ name: 'ProjectSettings', params: { projectId: to.params.projectId }, query: { ...to.query, tab: 'members' } }),
     meta: { requiresAuth: true }
   },
   {
@@ -142,7 +148,7 @@ const router = createRouter({
 router.beforeEach(async to => {
   if (!to.meta.requiresAuth) return true
   try {
-    if (await initializeAuth()) return true
+    if (await initializeAuth()) return projectSettingsGuard(to)
   } catch {
     // Login displays the service error and a retry button, not a password fallback.
   }

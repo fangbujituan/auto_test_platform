@@ -293,13 +293,19 @@ class ApiSequenceRunView(MethodView):
 
         try:
             actor = host.require_project_access(project_id, execute=True)
+            environment_id = host.resolve_environment(project_id, data.get("environment_id", host.DEFAULT_ENVIRONMENT))
+            per_api_overrides = {
+                int(api_id): host.request_with_project_defaults(project_id, per_api_overrides.get(int(api_id), {}),
+                    api=Api.query.filter_by(id=int(api_id), project_id=project_id).first())
+                for api_id in api_ids
+            }
             if current_app.config.get("API_ENGINE_V2_ENABLED", False):
                 payload = host.payload_for_apis([int(i) for i in api_ids], project_id,
                     overrides=per_api_overrides, mode=data.get("mode", "verify"), name=data.get("name"),
                     initial_variables=data.get("initial_variables"), fail_strategy=data.get("fail_strategy"))
                 operation = host.submit if data.get("execution_version") == "2.0" else host.run_sync
                 record, created = operation(payload, project_id=project_id, actor_key=actor,
-                    environment_id=data.get("environment_id"), source={"type": "api_sequence", "ids": api_ids},
+                    environment_id=environment_id, source={"type": "api_sequence", "ids": api_ids},
                     idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key") or (None if data.get("execution_version") == "2.0" else uuid4().hex))
                 value = record.to_dict(include_result=True) if data.get("execution_version") == "2.0" or record.state in host.ACTIVE else record.result
                 return jsonify({"code": 0, "data": value}), 202 if record.state in host.ACTIVE else 200
@@ -307,7 +313,7 @@ class ApiSequenceRunView(MethodView):
             collection_result = engine.run_api_sequence(
                 api_ids=[int(i) for i in api_ids],
                 project_id=project_id,
-                environment_id=data.get('environment_id'),
+                environment_id=environment_id,
                 fail_strategy=str(data.get('fail_strategy') or "continue"),
                 name=str(data.get('name') or "api-sequence"),
                 per_api_overrides=per_api_overrides or None,
@@ -406,6 +412,10 @@ def _test_api_request(project_id, data, *, api_id=None):
 
     try:
         actor = host.require_project_access(project_id, execute=True)
+        data = {**data, "environment_id": host.resolve_environment(
+            project_id, data.get("environment_id", host.DEFAULT_ENVIRONMENT))}
+        api = Api.query.filter_by(id=api_id, project_id=project_id).first() if api_id is not None else None
+        data.update(host.request_with_project_defaults(project_id, _extract_overrides(data), api=api))
         draft = api_id is None
         if draft:
             _validate_draft_environment(project_id, data)
@@ -482,7 +492,7 @@ def _test_api_request(project_id, data, *, api_id=None):
 # 前端"调试时临时改 X"的字段白名单，转成 ApiModelLoader.overrides 的 key
 _OVERRIDE_FIELDS = (
     "method", "path", "base_url", "headers", "params", "body", "body_type",
-    "timeout", "prefix_url_id", "name", "assertions", "extracts", "pre_script", "post_script",
+    "timeout", "allow_redirects", "prefix_url_id", "name", "assertions", "extracts", "pre_script", "post_script",
 )
 
 
@@ -657,8 +667,13 @@ class ApiCaseTestView(MethodView):
             raise host.HostError("invalid_case", "请求体必须是 JSON 对象")
         capture_request = _request_snapshot_requested(data)
         actor = host.require_project_access(project_id, execute=True)
-        validate_project_reference(Environment, data.get("environment_id"), project_id)
+        data = {**data, "environment_id": host.resolve_environment(
+            project_id, data.get("environment_id", host.DEFAULT_ENVIRONMENT))}
         overrides = validate_request(data.get("request", {}), project_id)
+        effective = {**(case.request_overrides or {}), **overrides}
+        defaults = host.request_with_project_defaults(project_id, effective,
+            api=Api.query.filter_by(id=api_id, project_id=project_id).first())
+        overrides.update(timeout=defaults["timeout"], allow_redirects=defaults["allow_redirects"])
         try:
             spec = TestCaseLoader().load_request(case=case, overrides=overrides)
             spec.step_id = f"case-{case.id}-0"

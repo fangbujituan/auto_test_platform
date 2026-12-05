@@ -362,6 +362,8 @@ async function handleSave(closeAfterSave) {
 }
 
 let initializationSequence = 0
+// Containers can protect route changes and reloads without reaching into editor state.
+defineExpose({ mayClose, hasUnsavedChanges: computed(() => busy.value || pendingCount.value > 0) })
 watch(() => [props.visible, props.projectId], async ([visible]) => {
   const sequence = ++initializationSequence
   resetEditors()

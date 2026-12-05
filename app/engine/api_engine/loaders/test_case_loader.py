@@ -69,7 +69,7 @@ class TestCaseLoader(BaseLoader):
             effective_overrides = {key: value for key, value in (case.request_overrides or {}).items()
                                    if key in REQUEST_FIELDS}
             effective_overrides.update({key: value for key, value in (overrides or {}).items()
-                                       if key in REQUEST_FIELDS})
+                                       if key in {*REQUEST_FIELDS, "allow_redirects"}})
             spec = ApiModelLoader().load_request(api_id=case.api_id, project_id=case.project_id,
                                                  overrides=effective_overrides)
             spec.name = case.name

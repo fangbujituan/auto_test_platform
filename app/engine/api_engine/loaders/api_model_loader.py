@@ -188,6 +188,7 @@ class ApiModelLoader(BaseLoader):
             body=body,
             body_type=body_type,
             timeout=timeout,
+            allow_redirects=overrides.get("allow_redirects", False),
             delay_ms=delay_ms,
             on_failure=on_failure,
             extracts=[self._coerce_extract(e) for e in (raw_extracts or [])],

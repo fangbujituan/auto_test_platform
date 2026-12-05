@@ -32,7 +32,8 @@
               <el-icon class="more-icon"><MoreFilled /></el-icon>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="members" v-if="canManageMembers(project.role)">
+                  <el-dropdown-item v-if="canManageProjectSettings(project)" command="settings">项目设置</el-dropdown-item>
+                  <el-dropdown-item command="members" v-if="canManageProjectSettings(project)">
                     成员管理
                   </el-dropdown-item>
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
@@ -46,9 +47,10 @@
 
           <!-- 项目名 + 描述 -->
           <div class="card-body">
-            <div class="project-name">{{ project.name }}</div>
-            <div class="project-desc" :title="project.description">
-              {{ truncateDesc(project.description) }}
+            <span class="project-avatar" :style="{ backgroundColor: project.color || '#6366f1' }"><el-icon><component :is="projectIcons[project.icon] || FolderOpened" /></el-icon></span>
+            <div class="card-copy">
+              <div class="project-name">{{ project.name }}</div>
+              <div class="project-desc" :title="project.description">{{ truncateDesc(project.description) }}</div>
             </div>
           </div>
 
@@ -90,11 +92,13 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, MoreFilled } from '@element-plus/icons-vue'
+import { Plus, MoreFilled, FolderOpened, Connection, Box, Flag, Lightning } from '@element-plus/icons-vue'
 import { getProjects, createProject, updateProject, deleteProject as deleteProjectApi } from '../api/project'
 import MainLayout from '../components/MainLayout.vue'
+import { canManageProjectSettings } from '../utils/projectAccess'
 
 const router = useRouter()
+const projectIcons = { folder: FolderOpened, connection: Connection, box: Box, flag: Flag, lightning: Lightning }
 const loading = ref(false)
 const projects = ref([])
 const dialogVisible = ref(false)
@@ -139,21 +143,22 @@ const loadProjects = async () => {
 }
 
 const getRoleType = (role) => {
-  const typeMap = { admin: 'danger', owner: 'warning', member: 'success', viewer: 'info' }
+  const typeMap = { platform_admin: 'danger', admin: 'danger', owner: 'warning', member: 'success', viewer: 'info' }
   return typeMap[role] || 'info'
 }
 
 const getRoleText = (role) => {
-  const textMap = { admin: '管理员', owner: '负责人', member: '成员', viewer: '只读' }
+  const textMap = { platform_admin: '平台管理员', admin: '管理员', owner: '负责人', member: '成员', viewer: '只读' }
   return textMap[role] || role
 }
 
-const canManageMembers = (role) => ['admin', 'owner'].includes(role)
-const canEdit = (role) => ['admin', 'owner'].includes(role)
-const canDelete = (role) => ['admin', 'owner'].includes(role)
+const canEdit = (role) => ['platform_admin', 'admin', 'owner'].includes(role)
+const canDelete = (role) => ['platform_admin', 'admin', 'owner'].includes(role)
 
 const handleCommand = (command, project) => {
-  if (command === 'members') manageMembers(project)
+  if (['settings', 'members'].includes(command) && !canManageProjectSettings(project)) return
+  if (command === 'settings') router.push({ name: 'ProjectSettings', params: { projectId: project.id }, query: { projectName: project.name } })
+  else if (command === 'members') manageMembers(project)
   else if (command === 'edit') editProject(project)
   else if (command === 'delete') deleteProject(project)
 }
@@ -216,7 +221,7 @@ const viewProject = (project) => {
 }
 
 const manageMembers = (project) => {
-  router.push({ name: 'ProjectMembers', params: { projectId: project.id }, query: { projectName: project.name } })
+  router.push({ name: 'ProjectSettings', params: { projectId: project.id }, query: { projectName: project.name, tab: 'members' } })
 }
 </script>
 
@@ -303,7 +308,14 @@ const manageMembers = (project) => {
 .card-body {
   flex: 1;
   padding-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
+
+.project-avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: #fff; font-size: 23px; flex-shrink: 0; }
+.card-copy { min-width: 0; }
+.project-name { overflow-wrap: anywhere; }
 
 .project-name {
   font-size: 16px;

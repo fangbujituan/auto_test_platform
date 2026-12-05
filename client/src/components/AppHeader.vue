@@ -141,6 +141,7 @@ const currentProjectId = computed(() => {
 const PROJECT_ROUTE_NAMES = [
   'ProjectDetail',
   'ProjectMembers',
+  'ProjectSettings',
   'RequirementManagement',
   'BugManagement',
   'BugManagementNew',
@@ -174,6 +175,12 @@ function handleProjectChange(projectId) {
 watch(() => props.showProjectSwitcher, (visible) => {
   if (visible) loadProjects()
 }, { immediate: true })
+
+// A project rename should also update the current selector without a page reload.
+watch(() => [route.params.projectId, route.query.projectName], ([id, name]) => {
+  const project = projects.value.find(item => String(item.id) === String(id))
+  if (project && typeof name === 'string' && name) project.name = name
+})
 
 // 跳转到仪表盘
 const goToDashboard = () => {
@@ -216,7 +223,8 @@ const handleLogout = async () => {
       {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
-        type: 'warning'
+        type: 'warning',
+        customClass: 'logout-confirm-dialog'
       }
     )
     
@@ -377,8 +385,12 @@ const handleLogout = async () => {
 }
 </style>
 
-<!-- 非 scoped：下拉弹层 teleport 到 body，需要全局样式 -->
+<!-- 非 scoped：下拉弹层和确认弹窗 teleport 到 body，需要全局样式 -->
 <style>
+.el-message-box.logout-confirm-dialog {
+  --el-messagebox-border-radius: 16px;
+}
+
 /* 项目切换下拉面板：宽度自适应最长项目名，而非强制等于触发框宽度 */
 .project-switch-popper {
   min-width: max-content !important;

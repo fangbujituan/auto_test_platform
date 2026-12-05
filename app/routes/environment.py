@@ -10,10 +10,14 @@
 from flask import request, jsonify
 from flask.views import MethodView
 from flask_smorest import Blueprint
+from sqlalchemy.exc import IntegrityError
+from app.models.api import Api
+from app.models.automation import AutomationTask
 from app.models.base import db
 from app.models.env_variable import (
     Environment, PrefixUrl, GlobalVariable, GlobalParam, EnvironmentVariable
 )
+from app.models.project_settings import ProjectSettings
 from app.utils.permission import login_required, check_project_permission
 from app.schemas.common import MessageResponseSchema
 
@@ -139,9 +143,36 @@ class EnvironmentDetailView(MethodView):
             return jsonify({"code": 1, "message": "环境不存在"}), 404
 
         try:
+            prefix_ids = [row.id for row in PrefixUrl.query.filter_by(environment_id=env_id)]
+            foreign_variables = EnvironmentVariable.query.filter(
+                EnvironmentVariable.environment_id == env_id, EnvironmentVariable.project_id != project_id).first()
+            foreign_settings = ProjectSettings.query.filter(
+                ProjectSettings.default_environment_id == env_id, ProjectSettings.project_id != project_id).first()
+            foreign_apis = Api.query.filter(
+                Api.prefix_url_id.in_(prefix_ids), Api.project_id != project_id).first()
+            if foreign_variables or foreign_settings or foreign_apis:
+                db.session.rollback()
+                return jsonify({"code": 409, "message": "环境存在跨项目引用，无法安全删除；所有数据已保留"}), 409
+            if AutomationTask.query.filter_by(environment_id=env_id).first():
+                db.session.rollback()
+                return jsonify({"code": 409, "message": "环境仍被自动化任务引用，请先解除引用后再删除"}), 409
+
+            # The relationship's default behavior would set environment_id to
+            # NULL and accidentally promote deleted environment values into the
+            # legacy unscoped variable set. Delete only the owned variables.
+            EnvironmentVariable.query.filter_by(project_id=project_id, environment_id=env_id).delete(synchronize_session=False)
+            # Match the FKs' SET NULL semantics on databases where FK actions
+            # are disabled as well. Do not touch unrelated project defaults.
+            ProjectSettings.query.filter_by(project_id=project_id, default_environment_id=env_id).update(
+                {ProjectSettings.default_environment_id: None}, synchronize_session=False)
+            Api.query.filter(Api.project_id == project_id, Api.prefix_url_id.in_(prefix_ids)).update(
+                {Api.prefix_url_id: None}, synchronize_session=False)
             db.session.delete(env)
             db.session.commit()
             return jsonify({"code": 0, "message": "删除成功"})
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({"code": 409, "message": "环境仍存在关联资源，无法安全删除；所有数据已保留"}), 409
         except Exception as e:
             db.session.rollback()
             return jsonify({"code": 1, "message": f"删除失败: {str(e)}"}), 500

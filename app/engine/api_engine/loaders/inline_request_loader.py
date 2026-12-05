@@ -32,7 +32,7 @@ from app.engine.api_engine.specs import (
 # 允许的字段集合（白名单），用于在校验阶段提示拼写错误
 _ALLOWED_REQUEST_KEYS: set[str] = {
     "name", "method", "url", "headers", "params", "body", "body_type",
-    "timeout", "delay_ms", "on_failure", "extracts", "assertions", "pre_script", "post_script",
+    "timeout", "allow_redirects", "delay_ms", "on_failure", "extracts", "assertions", "pre_script", "post_script",
     "api_id", "case_id", "module", "service", "prefix_url_id", "base_url",
 }
 
@@ -75,6 +75,7 @@ class InlineRequestLoader(BaseLoader):
             body_provided="body" in payload,
             body_type=str(payload.get("body_type") or "json"),
             timeout=self._coerce_int("timeout", payload.get("timeout"), default=30),
+            allow_redirects=payload.get("allow_redirects", False),
             delay_ms=self._coerce_int("delay_ms", payload.get("delay_ms"), default=0),
             on_failure=self._normalize_on_failure(payload.get("on_failure")),
             extracts=[self._build_extract(r) for r in (payload.get("extracts") or [])],

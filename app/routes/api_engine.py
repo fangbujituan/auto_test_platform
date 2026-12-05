@@ -34,7 +34,7 @@ def capabilities():
 def validate():
     data = body()
     host.require_project_access(data.get("project_id"))
-    return jsonify({"code": 0, "data": host.inspect_spec(data.get("spec"), data["project_id"], data.get("environment_id"))})
+    return jsonify({"code": 0, "data": host.inspect_spec(data.get("spec"), data["project_id"], data.get("environment_id", host.DEFAULT_ENVIRONMENT))})
 
 
 @api_engine_blp.post("/preview")
@@ -42,7 +42,7 @@ def validate():
 def preview():
     data = body()
     host.require_project_access(data.get("project_id"))
-    return jsonify({"code": 0, "data": host.inspect_spec(data.get("spec"), data["project_id"], data.get("environment_id"), preview=True)})
+    return jsonify({"code": 0, "data": host.inspect_spec(data.get("spec"), data["project_id"], data.get("environment_id", host.DEFAULT_ENVIRONMENT), preview=True)})
 
 
 def _submit(sync=False):
@@ -50,7 +50,7 @@ def _submit(sync=False):
     actor = host.require_project_access(data.get("project_id"), execute=True)
     operation = host.run_sync if sync else host.submit
     record, created = operation(data.get("spec"), project_id=data["project_id"], actor_key=actor,
-                               environment_id=data.get("environment_id"),
+                               environment_id=data.get("environment_id", host.DEFAULT_ENVIRONMENT),
                                idempotency_key=request.headers.get("Idempotency-Key") or data.get("idempotency_key"),
                                source={"type": "inline"})
     accepted = record.state in host.ACTIVE

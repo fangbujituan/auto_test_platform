@@ -8,6 +8,18 @@ export function getProjects() {
   })
 }
 
+export function getProjectSettings(id) {
+  return request({ url: `/projects/${id}/settings`, method: 'get', silentError: true })
+}
+
+export function getProjectContext(id) {
+  return request({ url: `/projects/${id}/context`, method: 'get', silentError: true })
+}
+
+export function updateProjectSettings(id, data) {
+  return request({ url: `/projects/${id}/settings`, method: 'put', data, silentError: true })
+}
+
 // 创建项目
 export function createProject(data) {
   return request({
