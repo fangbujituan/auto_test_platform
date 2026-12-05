@@ -27,6 +27,7 @@ venv/
 ENV/
 env/
 env.bak/
+!client/src/components/env/
 
 # ========================================
 # Node.js / Frontend
